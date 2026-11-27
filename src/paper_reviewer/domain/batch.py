@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from paper_reviewer.config import ReviewProfile
+from paper_reviewer.domain.course_assessment import CourseScoreSummary
 from paper_reviewer.domain.provider import ProviderSnapshot
 from paper_reviewer.domain.rubric import RubricProfile
 from paper_reviewer.domain.submission import SubmissionMetadata
@@ -79,6 +80,7 @@ class BatchItem(BaseModel):
     metadata: SubmissionMetadata | None = None
     dimension_scores: dict[str, float] = Field(default_factory=dict)
     total_score: float | None = None
+    course_score_summary: CourseScoreSummary | None = None
     grade: str | None = None
     conclusion: str | None = None
     report_path: Path | None = None

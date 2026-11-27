@@ -33,6 +33,7 @@ from paper_reviewer.domain.submission import (
     SubmissionMetadataSource,
 )
 from paper_reviewer.gui.theme import set_fluent_property
+from paper_reviewer.reporting.presentation import paper_evidence_location
 
 _FIELD_LABELS: Mapping[str, str] = {
     "student_name": "姓名",
@@ -121,7 +122,9 @@ class MetadataRecheckDiffModel(QAbstractTableModel):
         row = self.rows[index.row()]
         suggestion = row.suggestion
         evidence = suggestion.evidence
-        location = f"第 {evidence.page} 页" if evidence.page else "未定位页码"
+        location = paper_evidence_location(
+            evidence.block_id, evidence.page, row.item.word_paragraphs, fallback="未定位原文"
+        )
         source = _SOURCE_LABELS.get(evidence.source, evidence.source.value)
         evidence_text = (evidence.evidence or "无可展示原文片段").strip()
         reason = suggestion.reason.strip() or "未提供额外说明"

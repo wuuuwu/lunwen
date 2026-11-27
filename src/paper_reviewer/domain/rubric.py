@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from paper_reviewer.domain.course_assessment import COURSE_SCORE_POINTS, CourseScoringPolicy
 from paper_reviewer.domain.review import PolicyContext
 
 
@@ -142,6 +143,7 @@ class RubricProfile(BaseModel):
     evaluation_mode: Literal["dual_advisory", "course_assessment"] | None = None
     experimental: bool = False
     validation_notice: str | None = None
+    course_scoring: CourseScoringPolicy | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -191,6 +193,8 @@ def _check_v2_profile_requirements(profile: RubricProfile) -> None:
     preserves the existing validation error precedence for malformed rubrics.
     """
 
+    if profile.course_scoring is not None:
+        raise ValueError("course scoring policy belongs to course_assessment only")
     if profile.policy_context is None:
         raise ValueError("schema v2 requires policy_context")
     if profile.evaluation_mode != "dual_advisory":
@@ -237,6 +241,16 @@ def _check_course_profile_requirements(profile: RubricProfile) -> None:
         raise ValueError("course assessment requires aggregation.method=weighted_mean")
     if abs(profile.aggregation.maximum_total - 100) > 0.001:
         raise ValueError("course assessment maximum_total must be 100")
+    if profile.course_scoring and profile.course_scoring.uses_anchored_scoring:
+        if not profile.course_scoring.strict_evidence:
+            raise ValueError("anchored course scoring requires strict evidence")
+        expected = list(zip(COURSE_SCORE_POINTS, (59, 69, 79, 84, 89, 94, 100), strict=True))
+        for dimension in profile.dimensions:
+            bounds = [(anchor.minimum, anchor.maximum) for anchor in dimension.anchors]
+            if bounds != expected or len({a.label for a in dimension.anchors}) != len(expected):
+                raise ValueError(
+                    f"{dimension.dimension_id}: expected seven distinct anchored course bands"
+                )
 
 
 def _check_v2_group_structure(profile: RubricProfile) -> None:
@@ -331,6 +345,7 @@ def _check_v2_root_fields(payload: dict[str, Any]) -> None:
             "evaluation_mode",
             "experimental",
             "validation_notice",
+            "course_scoring",
         },
     )
 

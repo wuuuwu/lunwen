@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from importlib.resources import files
 
 from jinja2 import Template
@@ -54,6 +55,10 @@ async def run_meta_reviewer(
     def validate_selection(selection: MetaReviewSelection) -> None:
         if selection.run_id != run_id:
             raise ValueError("meta review run_id does not match the current run")
+        if rubric.course_scoring and re.search(
+            r"(?:总分|建议分|等级|评分档次)\s*(?:为|是|[:：])", selection.overall_summary
+        ):
+            raise ValueError("课程总评只概括表现，不生成总分或等级；由确定性成绩摘要显示。")
         unknown_ids = list(
             dict.fromkeys(
                 finding_id
@@ -87,6 +92,14 @@ async def run_meta_reviewer(
             separators=(",", ":"),
         ),
     )
+    if rubric.course_scoring:
+        system_prompt += (
+            "\n课程报告：overall_summary约200字，简述整体表现、优点和主要不足。"
+            "不要在自由文字中生成总分、建议分或等级；这些由程序统一显示。"
+            "区分课程完成缺陷与拓展建议，不把没有实验、问卷或AI声明作为统一扣分理由。"
+        )
+    if rubric.course_scoring and rubric.course_scoring.uses_anchored_scoring:
+        system_prompt += "\n待复核维度写明需检查的材料，正文评价只使用已核实的表现。"
     selection = await run_bounded_agent(
         model=model,
         registry=ToolRegistry(),

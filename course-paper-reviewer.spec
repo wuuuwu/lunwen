@@ -11,6 +11,10 @@ datas += [
         "paper_reviewer/resources/configs",
     ),
     (
+        "configs/rubrics/ai_intro_course_v1.yaml",
+        "paper_reviewer/resources/configs",
+    ),
+    (
         "configs/review_profiles/course_paper_reviewers_v1.yaml",
         "paper_reviewer/resources/configs",
     ),
@@ -21,6 +25,10 @@ hiddenimports += collect_submodules(
     filter=lambda name: not name.startswith("aiosqlite.tests"),
 )
 hiddenimports += collect_submodules("ddgs")
+# The source-reader self-test and the GUI load python-docx lazily. Preserve
+# its package submodules in the frozen course build without collecting the
+# unrelated lxml dependency tree wholesale.
+hiddenimports += collect_submodules("docx")
 # keyring selects the Windows backend dynamically, and pywin32-ctypes redirects
 # its implementation modules at runtime. Keep these imports explicit so a
 # portable build cannot silently fall back to an unavailable backend.

@@ -18,6 +18,7 @@ from paper_reviewer.domain.batch import (
     BatchReviewRequest,
     BatchSourceSnapshot,
 )
+from paper_reviewer.domain.document import PAPER_SUFFIXES
 
 _MANIFEST_NAME = "batch.json"
 _EXECUTION_LOCK_NAME = ".execution.lock"
@@ -198,24 +199,26 @@ def _safe_batch_id(value: str) -> str:
     return normalized[:64] or "<unknown>"
 
 
-def scan_batch_sources(request: BatchReviewRequest) -> list[BatchItem]:
-    """Snapshot top-level, non-symlink PDF files in deterministic order."""
-
-    source_dir = request.source_dir
+def list_batch_source_paths(source_dir: Path) -> list[Path]:
+    """List top-level paper files for both the preview and batch snapshot."""
     if not source_dir.is_dir():
         raise ValueError("source directory does not exist")
-    candidates = [
-        path
-        for path in source_dir.iterdir()
-        if not path.is_symlink() and path.is_file() and path.suffix.casefold() == ".pdf"
-    ]
-    candidates.sort(
-        key=lambda path: (unicodedata.normalize("NFKC", path.name).casefold(), path.name)
+    return sorted(
+        (
+            path for path in source_dir.iterdir()
+            if not path.is_symlink() and path.is_file() and path.suffix.casefold() in PAPER_SUFFIXES
+        ),
+        key=lambda path: (unicodedata.normalize("NFKC", path.name).casefold(), path.name),
     )
+
+
+def scan_batch_sources(request: BatchReviewRequest) -> list[BatchItem]:
+    """Snapshot source papers in the order shown by the preview."""
+    candidates = list_batch_source_paths(request.source_dir)
     if not candidates:
-        raise ValueError("source directory contains no top-level PDF files")
+        raise ValueError("source directory contains no top-level PDF or Word files")
     if len(candidates) > 100:
-        raise ValueError("a batch may contain at most 100 PDF files")
+        raise ValueError("a batch may contain at most 100 paper files")
 
     snapshots = [_snapshot_source(path) for path in candidates]
     counts: dict[str, int] = {}
@@ -226,7 +229,7 @@ def scan_batch_sources(request: BatchReviewRequest) -> list[BatchItem]:
     for snapshot in snapshots:
         duplicate = counts[snapshot.sha256] > 1
         snapshot.duplicate_sha256 = duplicate
-        warnings = ["检测到批次内内容相同的 PDF。"] if duplicate else []
+        warnings = ["检测到批次内内容相同的论文文件。"] if duplicate else []
         items.append(
             BatchItem(
                 item_id=uuid4().hex,
@@ -243,7 +246,7 @@ def validate_source_snapshot(snapshot: BatchSourceSnapshot) -> None:
     path = snapshot.path
     if path.is_symlink() or not path.is_file():
         raise BatchSourceChangedError(
-            f"source PDF is missing or no longer a regular file: {snapshot.filename}"
+            f"source paper is missing or no longer a regular file: {snapshot.filename}"
         )
     current = _snapshot_source(path)
     if (
@@ -252,7 +255,7 @@ def validate_source_snapshot(snapshot: BatchSourceSnapshot) -> None:
         or current.sha256 != snapshot.sha256
     ):
         raise BatchSourceChangedError(
-            f"source PDF changed after the batch was created: {snapshot.filename}"
+            f"source paper changed after the batch was created: {snapshot.filename}"
         )
 
 
@@ -264,7 +267,9 @@ def _snapshot_source(path: Path) -> BatchSourceSnapshot:
             digest.update(chunk)
     after = path.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-        raise BatchSourceChangedError(f"source PDF changed while it was being scanned: {path.name}")
+        raise BatchSourceChangedError(
+            f"source paper changed while it was being scanned: {path.name}"
+        )
     return BatchSourceSnapshot(
         path=path.resolve(strict=True),
         filename=path.name,

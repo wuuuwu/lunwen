@@ -82,9 +82,7 @@ def reviewer_reference_errors(
                     f"{reference.evidence_id}"
                 )
             if reference.block_id not in block_ids:
-                errors.append(
-                    f"{finding.finding_id}: unknown paper block {reference.block_id}"
-                )
+                errors.append(f"{finding.finding_id}: unknown paper block {reference.block_id}")
         for reference in finding.external_evidence:
             if reference.kind is not EvidenceKind.EXTERNAL:
                 errors.append(
@@ -99,6 +97,15 @@ def reviewer_reference_errors(
         if is_major and not finding.paper_evidence:
             errors.append(f"{finding.finding_id}: major finding lacks paper evidence")
     if detailed_index is not None:
+        for dimension_id, proposal in result.dimension_scores.items():
+            errors.extend(
+                evidence_reference_errors(
+                    owner=f"score {dimension_id}",
+                    paper_evidence=proposal.paper_evidence,
+                    external_evidence=[],
+                    index=detailed_index,
+                )
+            )
         for finding in result.findings:
             errors.extend(
                 evidence_reference_errors(
@@ -149,6 +156,8 @@ def audit_reviews(
             )
         )
         covered.update(result.dimension_scores)
+        if rubric.course_scoring and rubric.course_scoring.uses_anchored_scoring:
+            covered.update(result.pending_dimensions)
         for finding in result.findings:
             covered.add(finding.dimension_id)
     required = {dimension.dimension_id for dimension in rubric.dimensions}
@@ -236,8 +245,7 @@ def audit_criterion_assessments(
             assigned = reviewer_dimensions.get(assessment.reviewer_id, ())
             if criterion_id not in assigned:
                 report.errors.append(
-                    f"criterion {criterion_id} is not assigned to reviewer "
-                    f"{assessment.reviewer_id}"
+                    f"criterion {criterion_id} is not assigned to reviewer {assessment.reviewer_id}"
                 )
         report.errors.extend(
             evidence_reference_errors(
@@ -279,9 +287,7 @@ def audit_hard_rule_assessments(
     assessment_ids: set[str] = set()
     for assessment in assessments:
         if not assessment.reviewer_id.strip():
-            report.errors.append(
-                f"hard rule {assessment.rule_id} is missing its reviewer_id"
-            )
+            report.errors.append(f"hard rule {assessment.rule_id} is missing its reviewer_id")
         if assessment.rule_id not in known:
             report.errors.append(f"unknown hard rule {assessment.rule_id}")
         if assessment.rule_id in assessment_ids:
@@ -419,10 +425,7 @@ def audit_evaluation_report(
     except ValueError as exc:
         audit.errors.append(f"invalid deterministic panel inputs: {exc}")
         return audit
-    if (
-        report.expert_panel_decision is not None
-        and report.expert_panel_decision != expected_expert
-    ):
+    if report.expert_panel_decision is not None and report.expert_panel_decision != expected_expert:
         audit.errors.append("stored expert panel decision does not match 3+2 policy")
     if report.panel_decision != expected:
         audit.errors.append("stored panel decision does not match deterministic panel policy")

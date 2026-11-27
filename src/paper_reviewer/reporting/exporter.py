@@ -108,11 +108,9 @@ def _start_disclaimer_section_on_new_page(document: QTextDocument) -> None:
 
     block = document.begin()
     while block.isValid():
-        if block.text().strip() == "重要说明":
+        if block.text().strip() in {"重要说明", "附录：确定性检查与证据"}:
             block_format = block.blockFormat()
-            block_format.setPageBreakPolicy(
-                QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore
-            )
+            block_format.setPageBreakPolicy(QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore)
             QTextCursor(block).setBlockFormat(block_format)
             return
         block = block.next()
@@ -131,7 +129,28 @@ def validate_pdf(path: Path, markdown: str) -> None:
                 width, height = float(page.rect.width), float(page.rect.height)
                 if abs(width - _A4_WIDTH_POINTS) > 3 or abs(height - _A4_HEIGHT_POINTS) > 3:
                     raise ReportPdfExportError("生成的 PDF 不是 A4 纵向页面。")
-            extracted = "\n".join(page.get_text("text") for page in document)
+            # Native Qt printing inserts a page counter in the lower-right
+            # margin. It must not interrupt a quotation continued on the next
+            # page. Keep content numbers, including all score-table cells.
+            content_blocks = []
+            for index, page in enumerate(document, 1):
+                blocks = [block for block in page.get_text("blocks") if block[6] == 0]
+                footer_candidates = [
+                    number
+                    for number, block in enumerate(blocks)
+                    if (
+                        block[4].strip() == str(index)
+                        and block[0] >= page.rect.width * 0.8
+                        and block[1] >= page.rect.height * 0.92
+                        and block[2] - block[0] < 30
+                        and block[3] - block[1] < 20
+                    )
+                ]
+                footer = max(footer_candidates, key=lambda number: blocks[number][1], default=None)
+                for number, block in enumerate(blocks):
+                    if number != footer:
+                        content_blocks.append(block[4])
+            extracted = "\n".join(content_blocks)
     except ReportPdfExportError:
         raise
     except Exception as error:
@@ -148,12 +167,29 @@ def validate_pdf(path: Path, markdown: str) -> None:
         else [line for line in DISCLAIMER_LINES if line in markdown]
     )
     missing = [
-        line
-        for line in expected_disclaimers
-        if _normalize_pdf_text(line) not in normalized_text
+        line for line in expected_disclaimers if _normalize_pdf_text(line) not in normalized_text
     ]
     if missing:
         raise ReportPdfExportError(f"生成的 PDF 缺少关键免责声明：{missing[0]}")
+    # Check content carried by the same Markdown summary, including table cells
+    # and the important quoted evidence. Whitespace and compatible CJK glyphs
+    # are normalized identically to the document projection.
+    required = re.findall(r"^# (.+)$", markdown, re.M)
+    required += re.findall(r"\*\*(建议分：[^*]+)\*\*", markdown)
+    required += re.findall(r"^题目：(.+)$", markdown, re.M)
+    for line in markdown.splitlines():
+        if line.startswith("|") and not re.fullmatch(r"[| :\\-]+", line):
+            required.extend(
+                cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line.strip("|"))
+            )
+    required += re.findall(r"^- 第 [^：]+ (?:页|段)：(.+)$", markdown, re.M)
+    for value in required:
+        value = re.sub(r"[*`]", "", value)
+        if (
+            value
+            and _normalize_pdf_text(re.sub(r"[\u2010-\u2015]", "-", value)) not in normalized_text
+        ):
+            raise ReportPdfExportError(f"生成的 PDF 缺少关键文本或表格内容：{value[:60]}")
 
 
 def _normalize_pdf_text(value: str) -> str:

@@ -20,7 +20,7 @@ def test_bundled_course_rubric_has_the_general_six_dimension_contract() -> None:
 
     assert rubric.schema_version == "1"
     assert rubric.evaluation_mode == "course_assessment"
-    assert rubric.version == "0.1.0-experimental"
+    assert rubric.version == "0.1.1-experimental"
     assert rubric.experimental is True
     assert rubric.validation_notice is not None
     assert "课程大纲" in rubric.validation_notice

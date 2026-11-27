@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from paper_reviewer.application.course_scoring import score_summary
 from paper_reviewer.config import load_rubric
 from paper_reviewer.domain.review import CriterionAssessment, ReviewerResult, ScoreProposal
 from paper_reviewer.domain.rubric import RubricProfile
@@ -69,6 +70,28 @@ def test_scores_are_aggregated_deterministically() -> None:
 def test_missing_dimension_score_is_rejected() -> None:
     with pytest.raises(ValueError, match="missing score"):
         aggregate_scores(_rubric(), [])
+
+
+def test_anchored_course_preserves_weighted_precision_until_suggested_score() -> None:
+    rubric = load_rubric(Path("configs/rubrics/ai_intro_course_v1.yaml"))
+    proposals = {
+        dimension.dimension_id: ScoreProposal(score=84.5, explanation="")
+        for dimension in rubric.dimensions
+    }
+    result = ReviewerResult(
+        reviewer_id="reviewer",
+        summary="",
+        findings=[],
+        dimension_scores=proposals,
+    )
+
+    assert aggregate_scores(rubric, [result]).total_score == 84.5
+    assert score_summary(rubric, 84.5).suggested_score == 85
+
+    result.dimension_scores["writing_expression"].score = 84.46
+    total = aggregate_scores(rubric, [result]).total_score
+    assert total == 84.496
+    assert score_summary(rubric, total).suggested_score == 84
 
 
 def test_zhejiang_diagnostic_score_uses_discrete_weighted_ratings() -> None:

@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import HttpUrl
 
-from paper_reviewer.domain.document import BlockType, DocumentBlock
+from paper_reviewer.domain.course_assessment import CourseDocumentChecks
+from paper_reviewer.domain.document import REFERENCE_HEADING_PATTERN, BlockType, DocumentBlock
 from paper_reviewer.domain.evidence import EvidenceItem, EvidenceKind, EvidenceLevel
 from paper_reviewer.domain.reference import (
     ReferenceCheck,
@@ -38,13 +39,8 @@ _YEAR_PATTERN = re.compile(r"(?<!\d)(?:18|19|20|21)\d{2}(?!\d)")
 _NUMBER_PREFIX = re.compile(
     r"^\s*(?:\[\s*\d{1,3}\s*\]|\(\s*\d{1,3}\s*\)|\d{1,3}\s*[.)、])\s*"
 )
-_BRACKET_NUMBER_MARKER = re.compile(r"(?<!\w)\[\s*\d{1,3}\s*\]\s*")
-_REFERENCE_HEADING = re.compile(
-    r"^(?:(?:\d+(?:\.\d+)*)\s*)?"
-    r"(?:references?|bibliography|works\s+cited|参考文献|参考书目|引用文献)"
-    r"(?:\s*(?:\(continued\)|（续）))?$",
-    re.IGNORECASE,
-)
+_BRACKET_NUMBER_MARKER = re.compile(r"\[\s*\d{1,3}\s*\]\s*")
+_REFERENCE_HEADING = REFERENCE_HEADING_PATTERN
 
 
 @dataclass
@@ -53,6 +49,8 @@ class _RawReference:
     block_id: str
     page: int
     explicitly_numbered: bool
+    number: int | None = None
+    source_block_ids: list[str] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -108,6 +106,11 @@ def extract_references(
 
     raw_entries: list[_RawReference] = []
     pending_numbered: _RawReference | None = None
+    has_heading = any(
+        _is_reference_heading(block.text)
+        or any(_is_reference_heading(part) for part in block.section_path)
+        for block in blocks
+    )
 
     def flush_pending() -> None:
         nonlocal pending_numbered
@@ -119,6 +122,9 @@ def extract_references(
         in_reference_section = any(
             _is_reference_heading(part) for part in block.section_path
         )
+        if has_heading and not in_reference_section:
+            flush_pending()
+            continue
         if block.block_type is not BlockType.REFERENCE and not in_reference_section:
             flush_pending()
             continue
@@ -144,6 +150,7 @@ def extract_references(
             if is_continuation:
                 assert pending_numbered is not None
                 pending_numbered.text_parts.append(cleaned)
+                pending_numbered.source_block_ids.append(block.block_id)
                 continue
 
             flush_pending()
@@ -152,6 +159,8 @@ def extract_references(
                 block_id=block.block_id,
                 page=block.page,
                 explicitly_numbered=explicitly_numbered,
+                number=(int(re.findall(r"\d+", piece)[0]) if explicitly_numbered else None),
+                source_block_ids=[block.block_id],
             )
             if explicitly_numbered:
                 pending_numbered = current
@@ -171,6 +180,8 @@ def extract_references(
             page=raw.page,
             doi=doi,
             year=year,
+            number=raw.number,
+            source_block_ids=raw.source_block_ids,
         )
         key = f"doi:{entry.doi}" if entry.doi else f"text:{_canonical_text(entry.text)}"
         existing = entries_by_key.get(key)
@@ -184,6 +195,41 @@ def extract_references(
         entries_by_key[key] = entry
 
     return [entries_by_key[key] for key in ordered_keys]
+
+
+def references_from_course_structure(
+    checks: CourseDocumentChecks,
+    blocks: list[DocumentBlock],
+    *,
+    max_references: int = MAX_EXTRACTED_REFERENCES,
+) -> list[ReferenceEntry]:
+    """Use the validated entry boundaries and retain their original source blocks."""
+    # The course projection uses the legacy reference checker for legacy inputs.
+    from paper_reviewer.application.course_extraction_view import iter_extracted_references
+
+    if max_references < 1:
+        raise ValueError("max_references must be at least 1")
+
+    entries = []
+    for source, original in iter_extracted_references(checks, blocks):
+        text = _normalize_whitespace(original)
+        if source.number is not None:
+            text = _NUMBER_PREFIX.sub("", text, count=1).strip(" •") or text
+        if not text:
+            continue
+        first = source.sources[0]
+        entries.append(ReferenceEntry.create(
+            text=text,
+            block_id=first.block_id,
+            page=first.page,
+            doi=_extract_doi(text),
+            year=_extract_year(text),
+            number=source.number or None,
+            source_block_ids=[location.block_id for location in source.sources],
+        ))
+        if len(entries) == max_references:
+            break
+    return entries
 
 
 async def check_references(
@@ -535,7 +581,7 @@ def _split_numbered_references(text: str) -> list[str]:
     # inside titles can instead be version or chapter numbers, so only strip those
     # when they are already at the beginning of an individual block.
     markers = list(_BRACKET_NUMBER_MARKER.finditer(text))
-    if len(markers) < 2:
+    if not markers:
         return [text]
     prefix = text[: markers[0].start()].strip()
     pieces = []

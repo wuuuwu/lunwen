@@ -28,6 +28,7 @@ BATCH_OUTPUT_SELF_TEST_FLAG = "--self-test-batch-output"
 GUI_STARTUP_SELF_TEST_FLAG = "--self-test-gui-startup"
 
 _REQUIRED_CONFIGS = (
+    "ai_intro_course_v1.yaml",
     "course_paper_v1.yaml",
     "course_paper_reviewers_v1.yaml",
 )

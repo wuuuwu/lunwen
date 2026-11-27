@@ -3,8 +3,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtCore import QUrl, Signal
+from PySide6.QtGui import (
+    QGuiApplication,
+    QKeyEvent,
+    QKeySequence,
+    QStandardItem,
+    QStandardItemModel,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -97,12 +103,47 @@ class MessageBar(QFrame):
         self.icon_label.setPixmap(icon.pixmap(20, 20))
 
 
+def _normalize_suffixes(suffix: str | Sequence[str]) -> tuple[str, ...]:
+    if isinstance(suffix, str):
+        values: Sequence[str] = (suffix,)
+    elif isinstance(suffix, Sequence):
+        values = suffix
+    else:
+        raise TypeError("suffix must be a string or a sequence of strings")
+
+    normalized: list[str] = []
+    for value in values:
+        if not isinstance(value, str):
+            raise TypeError("suffix must be a string or a sequence of strings")
+        item = value.strip().casefold()
+        if not item:
+            continue
+        if not item.startswith("."):
+            item = "." + item
+        if item not in normalized:
+            normalized.append(item)
+    return tuple(normalized)
+
+
+def _contains_local_file_url(urls: Sequence[QUrl]) -> bool:
+    return any(url.isLocalFile() for url in urls)
+
+
 class DropPathEdit(QLineEdit):
     path_dropped = Signal(str)
+    path_accepted = Signal(str)
 
-    def __init__(self, *, suffix: str) -> None:
+    def __init__(self, *, suffix: str | Sequence[str]) -> None:
         super().__init__()
-        self.suffix = suffix.lower()
+        self.suffixes = _normalize_suffixes(suffix)
+        # Keep the original single-suffix attribute available for callers
+        # that used it before the multi-format extension.  New code should
+        # use ``suffixes`` so that a sequence is represented consistently.
+        self.suffix = (
+            self.suffixes[0]
+            if len(self.suffixes) == 1
+            else ("" if not self.suffixes else self.suffixes)
+        )
         self.setAcceptDrops(True)
 
     def dragEnterEvent(self, event: object) -> None:
@@ -111,8 +152,10 @@ class DropPathEdit(QLineEdit):
         if not isinstance(event, QDragEnterEvent):
             return
         urls = event.mimeData().urls()
-        if len(urls) == 1 and urls[0].toLocalFile().lower().endswith(self.suffix):
+        if self._path_from_urls(urls) is not None:
             event.acceptProposedAction()
+        else:
+            event.ignore()
 
     def dropEvent(self, event: object) -> None:
         from PySide6.QtGui import QDropEvent
@@ -120,21 +163,76 @@ class DropPathEdit(QLineEdit):
         if not isinstance(event, QDropEvent):
             return
         urls = event.mimeData().urls()
-        if len(urls) != 1:
+        path = self._path_from_urls(urls)
+        if path is None:
+            event.ignore()
             return
-        path = urls[0].toLocalFile()
         unchanged = self.text() == path
         self.setText(path)
         if unchanged:
             self.path_dropped.emit(path)
+        self.path_accepted.emit(path)
         event.acceptProposedAction()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Paste a single copied local file while preserving text paste.
+
+        Qt's native QLineEdit paste path handles ordinary text, selections,
+        undo and platform shortcuts.  Only a clipboard payload containing a
+        local file URL is handled here; all other clipboard content is passed
+        to the base implementation unchanged.
+        """
+
+        if event.matches(QKeySequence.StandardKey.Paste):
+            clipboard = QGuiApplication.clipboard()
+            mime_data = clipboard.mimeData()
+            urls = mime_data.urls() if mime_data.hasUrls() else []
+            if _contains_local_file_url(urls):
+                path = self._path_from_urls(urls)
+                if path is not None:
+                    unchanged = self.text() == path
+                    self.setText(path)
+                    if unchanged:
+                        self.path_dropped.emit(path)
+                    self.path_accepted.emit(path)
+                # Do not let QLineEdit turn an invalid file URL into text.
+                event.accept()
+                return
+
+        super().keyPressEvent(event)
+
+    def _path_from_urls(self, urls: Sequence[QUrl]) -> str | None:
+        if len(urls) != 1:
+            return None
+        url = urls[0]
+        if not url.isLocalFile():
+            return None
+        raw_path = url.toLocalFile()
+        if not raw_path:
+            return None
+        candidate = Path(raw_path)
+        try:
+            if not candidate.is_file():
+                return None
+            if self.suffixes and not candidate.name.casefold().endswith(self.suffixes):
+                return None
+            return str(candidate.resolve())
+        except (OSError, RuntimeError, ValueError):
+            return None
 
 
 class PathPicker(QWidget):
     path_changed = Signal(str)
+    path_accepted = Signal(str)
     browse_requested = Signal()
 
-    def __init__(self, *, suffix: str, placeholder: str, button_text: str = "浏览…") -> None:
+    def __init__(
+        self,
+        *,
+        suffix: str | Sequence[str],
+        placeholder: str,
+        button_text: str = "浏览…",
+    ) -> None:
         super().__init__()
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -146,6 +244,7 @@ class PathPicker(QWidget):
         self.button.clicked.connect(self.browse_requested)
         self.edit.textChanged.connect(self.path_changed)
         self.edit.path_dropped.connect(self.path_changed)
+        self.edit.path_accepted.connect(self.path_accepted.emit)
         layout.addWidget(self.edit, 1)
         layout.addWidget(self.button)
 

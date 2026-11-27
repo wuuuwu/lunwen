@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 
 from pydantic import BaseModel, ValidationError
 
@@ -14,8 +15,21 @@ class AgentBudgetExceeded(RuntimeError):
     pass
 
 
+class AgentOutputReasonCode(StrEnum):
+    EMPTY_RESPONSE = "empty_response"
+    MISSING_JSON = "missing_json"
+    INVALID_JSON = "invalid_json"
+    SCHEMA_VALIDATION = "schema_validation"
+    RESULT_VALIDATION = "result_validation"
+    MULTIPLE_FINAL_RESULTS = "multiple_final_results"
+    UNEXPECTED_FINAL_TOOL = "unexpected_final_tool"
+    OUTPUT_TRUNCATED = "output_truncated"
+
+
 class InvalidAgentOutput(RuntimeError):
-    pass
+    def __init__(self, *args: object, reason_code: AgentOutputReasonCode | None = None) -> None:
+        super().__init__(*args)
+        self.reason_code = reason_code
 
 
 @dataclass(frozen=True)
@@ -42,13 +56,22 @@ class OutputParser[OutputT: BaseModel]:
         self._output_type = output_type
         self._output_validator = output_validator
         self.invalid_submission: object | None = None
+        self.reason_code: AgentOutputReasonCode | None = None
 
     def parse_content(self, response: ModelResponse) -> tuple[OutputT | None, str | None]:
         if not response.content:
+            self.reason_code = AgentOutputReasonCode.EMPTY_RESPONSE
             return None, "model returned neither content nor tool calls"
         try:
-            value = json.loads(extract_json(response.content))
+            json_content = extract_json(response.content)
         except (ValidationError, ValueError) as error:
+            self.reason_code = AgentOutputReasonCode.MISSING_JSON
+            self.invalid_submission = response.content
+            return None, str(error)
+        try:
+            value = json.loads(json_content)
+        except (ValidationError, ValueError) as error:
+            self.reason_code = AgentOutputReasonCode.INVALID_JSON
             self.invalid_submission = response.content
             return None, str(error)
         return self.validate(value)
@@ -61,7 +84,9 @@ class OutputParser[OutputT: BaseModel]:
             return self.validate(submissions[0].arguments)
         if response.tool_calls:
             if len(submissions) > 1:
+                self.reason_code = AgentOutputReasonCode.MULTIPLE_FINAL_RESULTS
                 return None, "model submitted more than one final result"
+            self.reason_code = AgentOutputReasonCode.UNEXPECTED_FINAL_TOOL
             names = sorted({call.name for call in response.tool_calls})
             return None, f"model called unexpected final-phase tools: {names}"
         # Compatibility fallback for providers that ignore forced tool choice.
@@ -71,15 +96,18 @@ class OutputParser[OutputT: BaseModel]:
         try:
             output = self._output_type.model_validate(value)
         except (ValidationError, ValueError) as error:
+            self.reason_code = AgentOutputReasonCode.SCHEMA_VALIDATION
             self.invalid_submission = value
             return None, str(error)
         try:
             if self._output_validator is not None:
                 self._output_validator(output)
         except (ValidationError, ValueError) as error:
+            self.reason_code = AgentOutputReasonCode.RESULT_VALIDATION
             self.invalid_submission = output.model_dump(mode="json")
             return None, str(error)
         self.invalid_submission = None
+        self.reason_code = None
         return output, None
 
 
@@ -243,6 +271,7 @@ class RepairState:
     last_error: str | None = None
     last_truncation_error: str | None = None
     output_limit_exhausted: bool = False
+    reason_code: AgentOutputReasonCode | None = None
 
     def record_response[OutputT: BaseModel](
         self,
@@ -251,8 +280,11 @@ class RepairState:
         parser: OutputParser[OutputT],
     ) -> None:
         self.last_error = error
+        if self.last_truncation_error is None:
+            self.reason_code = parser.reason_code
         self.output_limit_exhausted = exhausted_output_limit(response, self.requested_limit)
         if self.output_limit_exhausted:
+            self.reason_code = AgentOutputReasonCode.OUTPUT_TRUNCATED
             parser.invalid_submission = None
             self.last_truncation_error = (
                 "model output was truncated at the requested token limit "
@@ -337,7 +369,9 @@ class BoundedAgentRunner[OutputT: BaseModel]:
             completed_tool_turns=collection.completed_tool_turns,
             collection_turns=self._collection_turns,
         )
-        raise InvalidAgentOutput(f"{detail} (trace_id={self._trace_id})")
+        raise InvalidAgentOutput(
+            f"{detail} (trace_id={self._trace_id})", reason_code=state.reason_code
+        )
 
     async def _collect_tools(self) -> CollectionResult[OutputT]:
         result: CollectionResult[OutputT] = CollectionResult()
@@ -422,7 +456,8 @@ class BoundedAgentRunner[OutputT: BaseModel]:
             raise InvalidAgentOutput(
                 "model exhausted the maximum output token limit "
                 f"({self._budget.max_output_tokens_limit}) without valid JSON "
-                f"(trace_id={self._trace_id})"
+                f"(trace_id={self._trace_id})",
+                reason_code=AgentOutputReasonCode.OUTPUT_TRUNCATED,
             )
 
 

@@ -2,10 +2,18 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
 
+from paper_reviewer.domain.course_assessment import CourseDocumentChecks, CourseScoreSummary
 from paper_reviewer.domain.evidence import EvidenceRef
 
 
@@ -19,6 +27,22 @@ class Severity(StrEnum):
 class ScoreProposal(BaseModel):
     score: float
     explanation: str
+    anchor_label: str | None = None
+    upper_band_gap: str | None = None
+    paper_evidence: list[EvidenceRef] = Field(default_factory=list)
+    finding_ids: list[str] = Field(default_factory=list)
+    issue_impacts: dict[str, str] | None = None
+    band_position: Literal["low", "middle", "high"] | None = None
+    evidence_slots: list[str] | None = None
+    model_score: float | None = None
+    reassessment_reason: SkipJsonSchema[str | None] = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_proposal(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        values = handler(self)
+        if self.reassessment_reason is None:
+            values.pop("reassessment_reason", None)
+        return values
 
 
 class ReviewFinding(BaseModel):
@@ -34,6 +58,13 @@ class ReviewFinding(BaseModel):
     recommendation: str
     needs_human_check: bool = False
     score_proposal: ScoreProposal | None = None
+    issue_code: str | None = None
+    primary_dimension_id: str | None = None
+    related_dimension_ids: list[str] = Field(default_factory=list)
+    requirement_id: str | None = None
+    affects_score: bool | None = None
+    duplicate_group: str | None = None
+    observation_kind: Literal["issue", "improvement", "strength", "verification"] | None = None
 
     @model_validator(mode="after")
     def require_evidence(self) -> ReviewFinding:
@@ -47,9 +78,19 @@ class ReviewerResult(BaseModel):
     summary: str
     findings: list[ReviewFinding]
     dimension_scores: dict[str, ScoreProposal] = Field(default_factory=dict)
+    pending_dimensions: dict[str, str] = Field(default_factory=dict)
+    rejected_dimension_scores: dict[str, ScoreProposal] = Field(default_factory=dict)
+    score_evidence_errors: SkipJsonSchema[dict[str, list[str]]] = Field(default_factory=dict)
     criterion_assessments: list[CriterionAssessment] = Field(default_factory=list)
     hard_rule_assessments: list[HardRuleAssessment] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _serialize_result(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        values = handler(self)
+        if not self.score_evidence_errors:
+            values.pop("score_evidence_errors", None)
+        return values
 
 
 class MetaReview(BaseModel):
@@ -60,6 +101,9 @@ class MetaReview(BaseModel):
     human_checks: list[str] = Field(default_factory=list)
     total_score: float | None = None
     verdict: str | None = None
+    course_score_summary: CourseScoreSummary | None = None
+    document_checks: CourseDocumentChecks | None = None
+    dimension_assessments: dict[str, ScoreProposal] = Field(default_factory=dict)
 
 
 class PolicyContext(BaseModel):

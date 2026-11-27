@@ -48,6 +48,8 @@ class ReportDocument:
     model: str | None = None
     submission_metadata: SubmissionMetadata | None = None
     dimension_scores: Mapping[str, float] | None = None
+    word_paragraphs: Mapping[str, int] | None = None
+    pdf_pages: Mapping[str, int] | None = None
 
     @property
     def is_evaluation(self) -> bool:
@@ -57,7 +59,9 @@ class ReportDocument:
     def presentation(self) -> ReportPresentation:
         """Resolve display labels from the captured rubric snapshot."""
 
-        return ReportPresentation(self.rubric, self.presentation_profile)
+        return ReportPresentation(
+            self.rubric, self.presentation_profile, word_paragraphs=self.word_paragraphs
+        )
 
     @property
     def is_course_report(self) -> bool:

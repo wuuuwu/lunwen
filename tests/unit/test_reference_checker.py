@@ -9,6 +9,12 @@ from paper_reviewer.application.reference_checker import (
     VERIFIED_SCORE_THRESHOLD,
     check_references,
     extract_references,
+    references_from_course_structure,
+)
+from paper_reviewer.domain.course_assessment import (
+    CourseDocumentChecks,
+    CourseReferenceEntrySource,
+    CourseReferenceSource,
 )
 from paper_reviewer.domain.document import BlockType, DocumentBlock
 from paper_reviewer.domain.evidence import EvidenceLevel
@@ -139,6 +145,43 @@ def test_extracts_english_and_chinese_references_merges_and_deduplicates() -> No
     assert [entry.reference_id for entry in repeated] == [
         entry.reference_id for entry in entries
     ]
+
+
+def test_projected_references_follow_cited_source_ranges_and_continuations() -> None:
+    original = "[1] First study, 2021. DOI: 10.1000/first\n[2] Second study"
+    shared = _block(original, page=2).model_copy(update={"text": original})
+    continuation = _block("Proceedings of Reference Testing, 2024.", page=3)
+    unrelated = _block("A template example", page=4, block_type=BlockType.REFERENCE)
+    checks = CourseDocumentChecks(
+        bibliography_status="identified",
+        reference_entries=[
+            CourseReferenceEntrySource(
+                number=number,
+                sources=[
+                    CourseReferenceSource(
+                        block_id=shared.block_id, page=shared.page,
+                        start_line=number, end_line=number,
+                    ),
+                    *extra,
+                ],
+            )
+            for number, extra in (
+                (1, []),
+                (2, [CourseReferenceSource(block_id=continuation.block_id, page=3)]),
+            )
+        ],
+    )
+
+    entries = references_from_course_structure(checks, [unrelated, continuation, shared])
+
+    assert [entry.number for entry in entries] == [1, 2]
+    assert [entry.year for entry in entries] == [2021, 2024]
+    assert entries[0].text == "First study, 2021. DOI: 10.1000/first"
+    assert entries[0].doi == "10.1000/first"
+    assert entries[1].text == "Second study Proceedings of Reference Testing, 2024."
+    assert entries[1].block_id == shared.block_id
+    assert entries[1].source_block_ids == [shared.block_id, continuation.block_id]
+    assert entries[1].reference_id != entries[0].reference_id
 
 
 def test_reference_id_is_stable_across_location_whitespace_and_doi_forms() -> None:

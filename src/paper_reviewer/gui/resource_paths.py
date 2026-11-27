@@ -18,6 +18,7 @@ def bundled_config(name: str) -> Path:
             "configs/review_profiles/zhejiang_independent_panel_v1.yaml"
         ),
         "course_paper_v1.yaml": Path("configs/rubrics/course_paper_v1.yaml"),
+        "ai_intro_course_v1.yaml": Path("configs/rubrics/ai_intro_course_v1.yaml"),
         "course_paper_reviewers_v1.yaml": Path(
             "configs/review_profiles/course_paper_reviewers_v1.yaml"
         ),

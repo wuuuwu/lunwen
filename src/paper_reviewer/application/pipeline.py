@@ -5,6 +5,7 @@ from pathlib import Path
 
 from paper_reviewer.application.review_planner import ReviewPlan
 from paper_reviewer.config import ReviewProfile
+from paper_reviewer.domain.course_assessment import CourseDocumentChecks
 from paper_reviewer.domain.document import DocumentBlock, DocumentInfo
 from paper_reviewer.domain.evidence import EvidenceItem
 from paper_reviewer.domain.reference import ReferenceCheckReport
@@ -43,3 +44,4 @@ class PipelineContext:
     meta: MetaReview | None = None
     evaluation: EvaluationReport | None = None
     submission_metadata: SubmissionMetadata | None = None
+    document_checks: CourseDocumentChecks | None = None

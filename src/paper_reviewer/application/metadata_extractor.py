@@ -3,11 +3,22 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from paper_reviewer.domain.document import DocumentBlock, DocumentInfo, normalize_text
+from paper_reviewer.domain.document import (
+    ABSTRACT_HEADING_PATTERN,
+    WORD_FRONT_PARAGRAPH_LIMIT,
+    WORD_INTRO_HEADING_PATTERN,
+    WORD_TEACHER_REVIEW_LABEL,
+    BlockType,
+    DocumentBlock,
+    DocumentInfo,
+    normalize_display_text,
+    normalize_text,
+)
 from paper_reviewer.domain.submission import (
     SUBMISSION_METADATA_FIELDS,
     SubmissionFieldEvidence,
@@ -109,13 +120,9 @@ _METADATA_LABEL_AT_START_PATTERN = re.compile(
 )
 _STUDENT_ID_PATTERN = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]?\d{6,20})(?![A-Za-z0-9])")
 _EXACT_LABEL_TO_FIELD = {
-    normalize_text(label).casefold(): field
-    for field, labels in _LABELS.items()
-    for label in labels
+    normalize_text(label).casefold(): field for field, labels in _LABELS.items() for label in labels
 }
-_EXACT_SENSITIVE_LABELS = {
-    normalize_text(label).casefold() for label in _SENSITIVE_IDENTITY_LABELS
-}
+_EXACT_SENSITIVE_LABELS = {normalize_text(label).casefold() for label in _SENSITIVE_IDENTITY_LABELS}
 
 
 class _ModelField(BaseModel):
@@ -274,7 +281,14 @@ def is_identity_only_block(
 ) -> bool:
     """Return whether a front-matter block contains identity data, not paper content."""
 
-    if block.page > MAX_METADATA_PAGE or _TITLE_LABEL_PATTERN.search(block.text):
+    if (
+        block.page > MAX_METADATA_PAGE
+        or (
+            block.paragraph_number is not None
+            and block.paragraph_number > WORD_FRONT_PARAGRAPH_LIMIT
+        )
+        or _TITLE_LABEL_PATTERN.search(block.text)
+    ):
         return False
     if (
         _IDENTITY_LABEL_PATTERN.search(block.text)
@@ -309,9 +323,7 @@ def filter_identity_blocks(
 ) -> list[DocumentBlock]:
     protected_title_block_ids = _protected_title_block_ids(metadata)
     dropped = {
-        index
-        for index, block in enumerate(blocks)
-        if is_identity_only_block(block, metadata)
+        index for index, block in enumerate(blocks) if is_identity_only_block(block, metadata)
     }
     dropped.update(
         _sensitive_cover_block_indexes(
@@ -323,6 +335,24 @@ def filter_identity_blocks(
 
 
 def _ordered_front_blocks(blocks: Sequence[DocumentBlock]) -> list[DocumentBlock]:
+    if any(block.paragraph_number is not None for block in blocks):
+        front: list[DocumentBlock] = []
+        in_teacher_review = False
+        for block in blocks:
+            if (
+                block.paragraph_number is None
+                or block.paragraph_number > WORD_FRONT_PARAGRAPH_LIMIT
+                or ABSTRACT_HEADING_PATTERN.match(block.text)
+                or WORD_INTRO_HEADING_PATTERN.fullmatch(block.text)
+            ):
+                break
+            if block.block_type is BlockType.TITLE:
+                in_teacher_review = False
+            elif WORD_TEACHER_REVIEW_LABEL.match(block.text):
+                in_teacher_review = True
+            if not in_teacher_review:
+                front.append(block)
+        return front
     indexed = enumerate(blocks)
     return [
         block
@@ -344,7 +374,9 @@ def _cover_label_candidates(blocks: Sequence[DocumentBlock]) -> dict[str, _Candi
         exact_field = _exact_label_field(block.text)
         if exact_field is not None and exact_field not in candidates and index + 1 < len(blocks):
             value_block = blocks[index + 1]
-            value = _clean_field_value(exact_field, value_block.text)
+            value = _clean_field_value(
+                exact_field, normalize_display_text(value_block.raw_text or value_block.text)
+            )
             if (
                 value_block.page == block.page
                 and not _is_metadata_label(value_block.text)
@@ -363,7 +395,7 @@ def _cover_label_candidates(blocks: Sequence[DocumentBlock]) -> dict[str, _Candi
         for field, pattern in _LABEL_PATTERN.items():
             if field in candidates:
                 continue
-            match = pattern.search(block.text)
+            match = pattern.search(normalize_display_text(block.raw_text or block.text))
             if match is None:
                 continue
             value = _clean_field_value(field, match.group("value"))
@@ -503,7 +535,11 @@ def _filename_candidates(path: Path) -> dict[str, _Candidate]:
     stem = unicodedata.normalize("NFKC", path.stem).strip()
     parts = [_clean_value(part) for part in re.split(r"_+", stem) if part.strip()]
     values: dict[str, str] = {}
-    if len(parts) == 3 and _STUDENT_ID_PATTERN.fullmatch(parts[1]) is not None:
+    if (
+        len(parts) == 3
+        and _STUDENT_ID_PATTERN.fullmatch(parts[1]) is not None
+        and not _is_filename_timestamp(parts[1])
+    ):
         values = {
             "student_name": parts[0],
             "student_id": parts[1],
@@ -511,7 +547,7 @@ def _filename_candidates(path: Path) -> dict[str, _Candidate]:
         }
     else:
         match = _STUDENT_ID_PATTERN.search(stem)
-        if match is not None:
+        if match is not None and not _is_filename_timestamp(match.group(1)):
             values["student_id"] = match.group(1)
     return {
         field: _Candidate(
@@ -531,6 +567,16 @@ def _filename_candidates(path: Path) -> dict[str, _Candidate]:
         )
         and _plausible(field, clean)
     }
+
+
+def _is_filename_timestamp(value: str) -> bool:
+    if len(value) not in {12, 14} or not value.isdigit():
+        return False
+    try:
+        datetime.strptime(value, "%Y%m%d%H%M%S" if len(value) == 14 else "%Y%m%d%H%M")
+    except ValueError:
+        return False
+    return True
 
 
 def _metadata_prompt(
@@ -607,7 +653,7 @@ def _clean_field_value(field: str, value: str) -> str:
         # Visible headings are report-facing text.  Keep their original
         # punctuation (notably Chinese full-width punctuation) and only remove
         # layout whitespace introduced between adjacent Chinese characters.
-        normalized_title = normalize_text(value)
+        normalized_title = normalize_display_text(value)
         boundary = _FIELD_BOUNDARY_PATTERN.search(normalized_title)
         if boundary is not None:
             normalized_title = normalized_title[: boundary.start()]
@@ -625,19 +671,20 @@ def _normalize_layout_whitespace(value: str) -> str:
 
 
 def _normalize_title_layout_whitespace(value: str) -> str:
-    normalized = normalize_text(value)
+    normalized = normalize_display_text(value)
     return re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", normalized)
 
 
 def _clean_title_text(value: str) -> str:
-    clean = normalize_text(value).strip(" :：;；|_-")
+    clean = normalize_display_text(value).strip(" :：;；|_-")
     return _normalize_title_layout_whitespace(clean)
 
 
 def _same_title(left: str, right: str) -> bool:
-    return _normalize_layout_whitespace(left).casefold() == _normalize_layout_whitespace(
-        right
-    ).casefold()
+    return (
+        _normalize_layout_whitespace(left).casefold()
+        == _normalize_layout_whitespace(right).casefold()
+    )
 
 
 def _exact_label_field(value: str) -> str | None:
@@ -685,9 +732,7 @@ def _sensitive_label_value_block_indexes(
 ) -> set[int]:
     indexes: set[int] = set()
     for index, block in enumerate(blocks):
-        if block.block_id in protected_block_ids or not _is_sensitive_identity_label(
-            block.text
-        ):
+        if block.block_id in protected_block_ids or not _is_sensitive_identity_label(block.text):
             continue
         indexes.add(index)
         if index + 1 < len(blocks):
@@ -704,9 +749,7 @@ def _sensitive_label_value_block_indexes(
 
 
 def _cover_context_pages(blocks: Sequence[DocumentBlock]) -> set[int]:
-    return {
-        block.page for block in blocks if _COVER_CONTEXT_LABEL_PATTERN.search(block.text)
-    }
+    return {block.page for block in blocks if _COVER_CONTEXT_LABEL_PATTERN.search(block.text)}
 
 
 def _is_sensitive_inline_cover_field(
@@ -722,10 +765,15 @@ def _is_sensitive_inline_cover_field(
         and _TITLE_LIKE_SENSITIVE_VALUE_PATTERN.search(bare.group("value")) is not None
     ):
         return False
-    if (
-        block.page in cover_pages
-        or _EXPLICIT_SENSITIVE_INLINE_PATTERN.search(block.text)
-    ):
+    if _EXPLICIT_SENSITIVE_INLINE_PATTERN.search(block.text):
+        return True
+    if block.paragraph_number is not None:
+        return bool(
+            bare is not None
+            and block.paragraph_number <= WORD_FRONT_PARAGRAPH_LIMIT
+            and block.block_type is not BlockType.TITLE
+        )
+    if block.page in cover_pages:
         return True
     return bool(
         bare is not None
@@ -745,11 +793,7 @@ def _protected_title_block_ids(metadata: SubmissionMetadata | None) -> set[str]:
     if metadata is None:
         return set()
     evidence = metadata.field_evidence["paper_title"]
-    return {
-        block_id
-        for block_id in ([evidence.block_id] + list(evidence.block_ids or []))
-        if block_id
-    }
+    return {block_id for block_id in [evidence.block_id, *(evidence.block_ids or [])] if block_id}
 
 
 def _is_metadata_label(value: str) -> bool:

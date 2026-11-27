@@ -34,6 +34,7 @@ from paper_reviewer.domain.batch import (
     BatchRecord,
     BatchReviewRequest,
 )
+from paper_reviewer.domain.course_assessment import CourseScoreSummary
 from paper_reviewer.domain.provider import (
     ModelApiProtocol,
     ProviderSnapshot,
@@ -190,9 +191,7 @@ def test_human_review_keeps_standard_filename() -> None:
         field_confidences={"student_name": 0.2, "paper_title": 0.2},
         human_reviewed=True,
     )
-    assert build_report_filename(reviewed, "abcdef123456").startswith(
-        "张三_20260001_课程论文题目"
-    )
+    assert build_report_filename(reviewed, "abcdef123456").startswith("张三_20260001_课程论文题目")
 
 
 def test_sanitize_filename_component_uses_nfkc_and_placeholder() -> None:
@@ -260,7 +259,7 @@ def test_allocated_report_name_recognizer_accepts_only_current_run_suffixes(
 
 
 def test_batch_csv_is_bom_atomic_dynamic_and_formula_safe(tmp_path: Path) -> None:
-    metadata = _metadata(student_name="=HYPERLINK(\"x\")", paper_title="+SUM(1,1)")
+    metadata = _metadata(student_name='=HYPERLINK("x")', paper_title="+SUM(1,1)")
     record = _record(tmp_path, metadata)
     destination = tmp_path / "output" / "summary.csv"
 
@@ -285,6 +284,34 @@ def test_batch_csv_is_bom_atomic_dynamic_and_formula_safe(tmp_path: Path) -> Non
     assert rows[0]["人工已核对"] == "否"
     assert rows[0]["重复PDF内容"] == "否"
     assert not destination.with_suffix(".csv.tmp").exists()
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_course_score_summary_is_identical_in_csv_and_xlsx(tmp_path: Path, pending: bool) -> None:
+    batch = _record(tmp_path, _metadata())
+    item = batch.items[0]
+    item.course_score_summary = CourseScoreSummary(
+        suggested_score=None if pending else 85,
+        reference_lower=None if pending else 82,
+        reference_upper=None if pending else 88,
+        review_status="pending_review" if pending else "ready",
+    )
+    csv_path = batch.request.output_dir / BATCH_SUMMARY_FILENAME
+    xlsx_path = batch.request.output_dir / BATCH_WORKBOOK_FILENAME
+    write_batch_summary_csv(csv_path, batch, [])
+    write_batch_summary_xlsx(xlsx_path, batch, [])
+    with csv_path.open(encoding="utf-8-sig", newline="") as stream:
+        csv_row = next(csv.DictReader(stream))
+    workbook = load_workbook(xlsx_path)
+    sheet = workbook.active
+    xlsx_row = dict(
+        zip((cell.value for cell in sheet[1]), (cell.value for cell in sheet[2]), strict=True)
+    )
+    for key in ("建议分", "参考下限", "参考上限", "成绩复核状态"):
+        assert csv_row[key] == (str(xlsx_row[key]) if xlsx_row[key] is not None else "")
+    assert csv_row["建议分"] == ("" if pending else "85")
+    assert csv_row["总分"] == "84.5"
+    workbook.close()
 
 
 def test_batch_csv_lists_pending_fields_and_human_confirmation(tmp_path: Path) -> None:
@@ -321,7 +348,7 @@ def test_batch_csv_lists_pending_fields_and_human_confirmation(tmp_path: Path) -
 
 def test_batch_xlsx_is_styled_dynamic_typed_and_formula_safe(tmp_path: Path) -> None:
     metadata = _metadata(
-        student_name="=HYPERLINK(\"https://invalid.example\")",
+        student_name='=HYPERLINK("https://invalid.example")',
         student_id="0012300",
         paper_title="+SUM(1,1)",
         field_confidences={"paper_title": 0.4},
@@ -443,11 +470,11 @@ def test_batch_csv_dimension_headers_are_formula_safe(tmp_path: Path) -> None:
     record = _record(tmp_path, _metadata())
     destination = tmp_path / "output" / "summary.csv"
 
-    write_batch_summary_csv(destination, record, [("unsafe", "=HYPERLINK(\"x\")")])
+    write_batch_summary_csv(destination, record, [("unsafe", '=HYPERLINK("x")')])
 
     with destination.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
-        assert "'=HYPERLINK(\"x\")" in (reader.fieldnames or [])
+        assert '\'=HYPERLINK("x")' in (reader.fieldnames or [])
 
 
 def test_batch_csv_refuses_to_overwrite_another_batch_output(tmp_path: Path) -> None:

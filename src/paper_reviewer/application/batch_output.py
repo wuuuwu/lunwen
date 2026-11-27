@@ -212,9 +212,7 @@ def allocate_report_path(
         fallback="未识别论文",
     )
     existing = (
-        {entry.name.casefold() for entry in output_dir.iterdir()}
-        if output_dir.is_dir()
-        else set()
+        {entry.name.casefold() for entry in output_dir.iterdir()} if output_dir.is_dir() else set()
     )
     if filename.casefold() not in existing:
         return output_dir / filename
@@ -332,6 +330,10 @@ def write_batch_summary_csv(
         "重复PDF内容",
         *(column for _, column in dimension_columns),
         "总分",
+        "建议分",
+        "参考下限",
+        "参考上限",
+        "成绩复核状态",
         "等级",
         "结论",
         "任务状态",
@@ -387,9 +389,7 @@ def write_batch_summary_xlsx(
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
         dimension_by_id = {dimension.dimension_id: dimension for dimension in dimensions}
-        dimension_header_start = (
-            headers.index("重复PDF内容") + 2 if dimension_columns else 1
-        )
+        dimension_header_start = headers.index("重复PDF内容") + 2 if dimension_columns else 1
         for offset, (dimension_id, _header) in enumerate(dimension_columns):
             dimension = dimension_by_id[dimension_id]
             cell = worksheet.cell(row=1, column=dimension_header_start + offset)
@@ -463,6 +463,10 @@ def _summary_headers(dimension_columns: Sequence[tuple[str, str]]) -> list[str]:
         "重复PDF内容",
         *(column for _, column in dimension_columns),
         "总分",
+        "建议分",
+        "参考下限",
+        "参考上限",
+        "成绩复核状态",
         "等级",
         "结论",
         "任务状态",
@@ -487,6 +491,7 @@ def _workbook_row(
         "人工已核对": "是" if metadata is not None and metadata.human_reviewed else "否",
         "重复PDF内容": "是" if item.source.duplicate_sha256 else "否",
         "总分": item.total_score,
+        **_course_summary_cells(item),
         "等级": item.grade or "",
         "结论": item.conclusion or "",
         "任务状态": item.status.value,
@@ -527,8 +532,7 @@ def _fit_workbook_columns(worksheet: Any, headers: Sequence[str]) -> None:
 
 def _display_width(value: str) -> int:
     return sum(
-        2 if unicodedata.east_asian_width(character) in {"W", "F"} else 1
-        for character in value
+        2 if unicodedata.east_asian_width(character) in {"W", "F"} else 1 for character in value
     )
 
 
@@ -549,6 +553,7 @@ def _csv_row(item: BatchItem, dimensions: Sequence[tuple[str, str]]) -> dict[str
         "人工已核对": "是" if metadata is not None and metadata.human_reviewed else "否",
         "重复PDF内容": "是" if item.source.duplicate_sha256 else "否",
         "总分": "" if item.total_score is None else item.total_score,
+        **_course_summary_cells(item),
         "等级": _spreadsheet_safe(item.grade or ""),
         "结论": _spreadsheet_safe(item.conclusion or ""),
         "任务状态": item.status.value,
@@ -576,11 +581,7 @@ def _metadata_confidence_number(metadata: SubmissionMetadata | None) -> float | 
 
 
 def _pending_metadata_labels(metadata: SubmissionMetadata | None) -> list[str]:
-    fields = (
-        _METADATA_FIELD_LABELS
-        if metadata is None
-        else metadata.pending_review_fields
-    )
+    fields = _METADATA_FIELD_LABELS if metadata is None else metadata.pending_review_fields
     return [_METADATA_FIELD_LABELS[field] for field in fields]
 
 
@@ -595,9 +596,7 @@ def _dimension_columns(dimensions: Sequence[tuple[str, str]]) -> list[tuple[str,
     return [
         (
             dimension_id,
-            _spreadsheet_safe(
-                title if title_counts[title] == 1 else f"{title}（{dimension_id}）"
-            ),
+            _spreadsheet_safe(title if title_counts[title] == 1 else f"{title}（{dimension_id}）"),
         )
         for dimension_id, title in dimensions
     ]
@@ -696,3 +695,20 @@ def _fit_report_filename(
     if not fitted:
         fitted = _truncate_utf16(fallback, available - _utf16_units(tail))
     return f"{fitted}{tail}"
+
+
+def _course_summary_cells(item: BatchItem) -> dict[str, str | float | None]:
+    summary = item.course_score_summary
+    if summary is None:
+        return {
+            "建议分": None,
+            "参考下限": None,
+            "参考上限": None,
+            "成绩复核状态": "历史记录：无参考区间",
+        }
+    return {
+        "建议分": summary.suggested_score,
+        "参考下限": summary.reference_lower,
+        "参考上限": summary.reference_upper,
+        "成绩复核状态": "待复核" if summary.review_status == "pending_review" else "可供教师参考",
+    }

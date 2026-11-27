@@ -18,12 +18,14 @@ dependencies = [
   "httpx>=0.28",
   "jinja2>=3.1",
   "jsonschema>=4.23",
+  "olefile>=0.47,<1",
   "openai>=3.3.1,<4",
   "pydantic>=2.10",
   "pydantic-settings>=2.7",
   "platformdirs>=4.3",
   "pymupdf>=1.25",
   "pyside6>=6.8,<7",
+  "python-docx>=1.1,<2",
   "pyyaml>=6.0",
   "keyring>=25.6",
   "openpyxl>=3.1,<4",
@@ -73,6 +75,7 @@ packages = ["src/paper_reviewer"]
 "configs/review_profiles/zhejiang_undergraduate_specialists_v1.yaml" = "paper_reviewer/resources/configs/zhejiang_undergraduate_specialists_v1.yaml"
 "configs/review_profiles/zhejiang_independent_panel_v1.yaml" = "paper_reviewer/resources/configs/zhejiang_independent_panel_v1.yaml"
 "configs/rubrics/course_paper_v1.yaml" = "paper_reviewer/resources/configs/course_paper_v1.yaml"
+"configs/rubrics/ai_intro_course_v1.yaml" = "paper_reviewer/resources/configs/ai_intro_course_v1.yaml"
 "configs/review_profiles/course_paper_reviewers_v1.yaml" = "paper_reviewer/resources/configs/course_paper_reviewers_v1.yaml"
 
 [tool.pytest.ini_options]

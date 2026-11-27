@@ -42,7 +42,7 @@ from paper_reviewer.gui.icons import FluentIconService
 from paper_reviewer.gui.models import FindingsTableModel, provider_label
 from paper_reviewer.gui.theme import set_fluent_property
 from paper_reviewer.gui.widgets import MessageBar, PageHeader
-from paper_reviewer.reporting.presentation import ReportPresentation
+from paper_reviewer.reporting.presentation import ReportPresentation, paper_evidence_location
 
 from .run_detail_presenter import (
     _course_conclusion,
@@ -60,6 +60,10 @@ from .run_detail_presenter import (
     _score_text,
     _status_value,
 )
+
+
+def _exact_course_score_text(value: float | None) -> str:
+    return "暂无" if value is None else str(value).removesuffix(".0")
 
 
 class RunDetailPage(QWidget):
@@ -150,6 +154,7 @@ class RunDetailPage(QWidget):
         self._exported_report_path: Path | None = None
         self._export_trigger_button: QPushButton | None = None
         self._presentation: ReportPresentation | None = None
+        self._word_paragraphs: dict[str, int] | None = None
 
         self.root = QVBoxLayout(self)
         self.root.setContentsMargins(24, 24, 24, 24)
@@ -707,8 +712,13 @@ class RunDetailPage(QWidget):
 
     def show_report(self, report: ReportView, *, run_dir: Path) -> None:
         self._reset_report_context(True)
-        presentation = ReportPresentation(report.rubric, report.presentation_profile)
-        self._presentation = presentation if presentation.localized else None
+        self._word_paragraphs = report.word_paragraphs
+        presentation = ReportPresentation(
+            report.rubric, report.presentation_profile, word_paragraphs=self._word_paragraphs
+        )
+        self._presentation = (
+            presentation if presentation.localized or self._word_paragraphs is not None else None
+        )
         self.findings_model.set_presentation(self._presentation)
         self._set_review_busy(False)
         self.run_id = report.run.run_id
@@ -894,6 +904,17 @@ class RunDetailPage(QWidget):
 
     def _render_course_score_card(self, report: ReportView) -> None:
         total = report.review.total_score
+        policy = report.rubric.course_scoring
+        summary = report.review.course_score_summary
+        if policy and policy.uses_anchored_scoring and summary is not None:
+            total_text = (
+                f"{_exact_course_score_text(total)} 分" if total is not None else "待复核"
+            )
+            self.total_score.setText(f"课程总分\n{total_text}")
+            suggested = _score_text(summary.suggested_score)
+            verdict = report.review.verdict or "待复核"
+            self.dimension_scores.setText(f"建议分：{suggested}\n等级：{verdict}")
+            return
         passing_score = (
             report.rubric.aggregation.passing_score
             if report.rubric.aggregation is not None
@@ -917,12 +938,16 @@ class RunDetailPage(QWidget):
         dimensions_by_id = {
             dimension.dimension_id: dimension for dimension in report.rubric.dimensions
         }
+        policy = report.rubric.course_scoring
+        score_display = (
+            _exact_course_score_text if policy and policy.uses_anchored_scoring else _score_text
+        )
         for dimension in report.rubric.dimensions:
             score = report.dimension_scores.get(dimension.dimension_id)
             contribution = score * dimension.weight / 100 if score is not None else None
             row = (
                 dimension.title,
-                _score_text(score),
+                score_display(score),
                 f"{_score_text(dimension.weight)}%",
                 _score_text(contribution),
             )
@@ -940,7 +965,7 @@ class RunDetailPage(QWidget):
             )
             items = [
                 QStandardItem(title),
-                QStandardItem(_score_text(score)),
+                QStandardItem(score_display(score)),
                 QStandardItem("未提供"),
                 QStandardItem("未提供"),
             ]
@@ -952,6 +977,28 @@ class RunDetailPage(QWidget):
         self.diagnostic_summary.setText(
             f"本报告按当前课程评价标准的 {dimension_count} 个评价维度加权汇总。"
         )
+        summary = report.review.course_score_summary
+        if policy and policy.uses_anchored_scoring and summary is not None:
+            if summary.review_status == "pending_review":
+                score_text = "总分待复核 · 已通过校验的分项见表"
+            else:
+                score_text = (
+                    f"计算总分：{_exact_course_score_text(report.review.total_score)} 分 · "
+                    f"建议分：{_score_text(summary.suggested_score)} 分 · "
+                    f"等级：{report.review.verdict or '暂无'}"
+                )
+            self.experimental_score.setText(score_text)
+        else:
+            self._render_legacy_course_score(report)
+        self.disclaimers.setText(
+            "使用说明：\n"
+            "• 本报告为 AI 辅助课程论文评测结果，最终成绩由任课教师确定。\n"
+            "• 评分档次和及格参考线来自当前课程评价标准，使用前应结合课程大纲确认。\n"
+            "• 系统仅依据课程任务、学习目标和课程知识评价，不据此认定学术不端。\n"
+            "• 模型置信度是未经校准的自评，不作为统计概率。"
+        )
+
+    def _render_legacy_course_score(self, report: ReportView) -> None:
         total = report.review.total_score
         passing_score = (
             report.rubric.aggregation.passing_score
@@ -963,13 +1010,6 @@ class RunDetailPage(QWidget):
             f"五级等级：{_course_grade(total)} · "
             f"课程要求结论："
             f"{_course_conclusion(total, passing_score, report.review.verdict)}"
-        )
-        self.disclaimers.setText(
-            "使用说明：\n"
-            "• 本报告为 AI 辅助课程论文评测结果，最终成绩由任课教师确定。\n"
-            "• 五级等级和及格参考线来自当前课程评价标准，使用前应结合课程大纲确认。\n"
-            "• 系统仅依据课程任务、学习目标和课程知识评价，不据此认定学术不端。\n"
-            "• 模型置信度是未经校准的自评，不作为统计概率。"
         )
 
     def _icon_or_null(self, name: str) -> QIcon:
@@ -1009,6 +1049,7 @@ class RunDetailPage(QWidget):
         self._exported_report_path = None
         self._export_trigger_button = None
         self._presentation = None
+        self._word_paragraphs = None
         if hasattr(self, "findings_model"):
             self.findings_model.set_presentation(None)
         self._set_export_busy(False)
@@ -1702,7 +1743,8 @@ class RunDetailPage(QWidget):
     def _set_finding_detail(self, finding: ReviewFinding) -> None:
         paper = (
             "\n".join(
-                f"• 第 {ref.page or '?'} 页，块 {ref.block_id}: {ref.quote or ''}"
+                f"• {paper_evidence_location(ref.block_id, ref.page or '?', self._word_paragraphs)}"
+                f"，块 {ref.block_id}: {ref.quote or ''}"
                 for ref in finding.paper_evidence
             )
             or "无"

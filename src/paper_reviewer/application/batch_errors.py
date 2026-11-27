@@ -1,7 +1,7 @@
 """Classification of failures while processing a course-paper batch.
 
 The batch coordinator needs to make one important distinction: a failure that
-is specific to the current PDF should be recorded and processing may continue,
+is specific to the current paper should be recorded and processing may continue,
 whereas a failure shared by the provider or the batch configuration should
 pause the batch.  This module deliberately does not expose exception text.
 Provider exceptions can contain request URLs, credentials, response bodies or
@@ -21,6 +21,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from paper_reviewer.adapters.documents.word_parser import WordParseError
 from paper_reviewer.application.batch_output import (
     BATCH_OUTPUT_OWNED_MESSAGE,
     BATCH_OUTPUT_OWNERSHIP_UNVERIFIABLE_MESSAGE,
@@ -56,6 +57,7 @@ class BatchErrorKind(StrEnum):
     OUTPUT_OWNERSHIP_UNVERIFIABLE = "output_ownership_unverifiable"
     OUTPUT_SUMMARY_EXISTS = "output_summary_exists"
     DATABASE = "database"
+    WORD_PARSE = "word_parse"
     PDF_PARSE = "pdf_parse"
     PDF_CORRUPT = "pdf_corrupt"
     AUDIT = "audit"
@@ -119,6 +121,7 @@ _SUMMARY: Mapping[BatchErrorKind, str] = {
     ),
     BatchErrorKind.OUTPUT_SUMMARY_EXISTS: BATCH_OUTPUT_SUMMARY_EXISTS_MESSAGE,
     BatchErrorKind.DATABASE: "本地数据库连接或写入失败；批次已暂停。",
+    BatchErrorKind.WORD_PARSE: "已记录为单篇失败。",
     BatchErrorKind.PDF_PARSE: "该论文 PDF 无法解析；已记录为单篇失败。",
     BatchErrorKind.PDF_CORRUPT: "该论文 PDF 可能已损坏或不受支持；已记录为单篇失败。",
     BatchErrorKind.AUDIT: "该论文的确定性审计未通过；已记录为单篇失败。",
@@ -197,6 +200,13 @@ def classify_batch_error(
 
     operation = _normalized_context(context)
     error_chain = tuple(_error_chain(error))
+    for item in error_chain:
+        if isinstance(item, WordParseError):
+            return BatchFailure(
+                scope=BatchErrorScope.ITEM_FAILURE,
+                kind=BatchErrorKind.WORD_PARSE,
+                safe_message=item.reason.value + _SUMMARY[BatchErrorKind.WORD_PARSE],
+            )
     status = _status_code(error_chain)
     names = _names(error_chain)
     safe_codes = _safe_codes(error_chain)

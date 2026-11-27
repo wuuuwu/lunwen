@@ -12,7 +12,7 @@ from paper_reviewer.application.service import (
     _provider_response_diagnostics,
     _sanitize_provider_error,
 )
-from paper_reviewer.config import ReviewerProfile, ReviewProfile
+from paper_reviewer.config import ReviewerProfile, ReviewProfile, Settings
 from paper_reviewer.domain.provider import (
     ModelApiProtocol,
     ProviderSnapshot,
@@ -168,6 +168,7 @@ async def test_transient_compatibility_probe_is_forced_and_called_once(
         lambda *args, **kwargs: adapter,
     )
     service = ReviewApplicationService.__new__(ReviewApplicationService)
+    service.settings = Settings(request_timeout_seconds=1)
 
     result = await service.test_provider_compatibility(
         protocol=ModelApiProtocol.RESPONSES,

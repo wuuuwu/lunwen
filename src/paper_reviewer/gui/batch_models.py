@@ -148,7 +148,7 @@ class BatchItemsTableModel(QAbstractTableModel):
         "信息核对",
         "当前阶段",
         "状态",
-        "总分",
+        "建议分 / 计算总分",
         "报告",
     )
     STATUS_TEXT: ClassVar[dict[str, str]] = {
@@ -309,6 +309,12 @@ class BatchItemsTableModel(QAbstractTableModel):
     def _display_values(self, item: BatchItem, status: str) -> tuple[str, ...]:
         metadata = item.metadata
         score = "—" if item.total_score is None else f"{item.total_score:.1f}"
+        summary = item.course_score_summary
+        if summary is not None:
+            score = (
+                "待复核" if summary.review_status == "pending_review"
+                else str(summary.suggested_score) if summary.suggested_score is not None else "—"
+            )
         report = "已生成" if item.report_path else "—"
         return (
             item.source.filename,
@@ -323,6 +329,16 @@ class BatchItemsTableModel(QAbstractTableModel):
         )
 
     def _tooltip(self, item: BatchItem, column: int, status: str) -> str:
+        if column == 7:
+            summary = item.course_score_summary
+            if summary is None:
+                return "历史计算总分；无参考区间"
+            if summary.review_status == "pending_review":
+                return "待复核：" + "；".join(summary.review_reasons)
+            return (
+                f"参考区间：{summary.reference_lower}–{summary.reference_upper}（经验范围）\n"
+                f"计算总分：{item.total_score}；校准版本：{summary.calibration_version}"
+            )
         if column == self.SOURCE_COLUMN:
             return str(item.source.path)
         if column == self.METADATA_REVIEW_COLUMN:

@@ -12,6 +12,10 @@ datas += [
         "paper_reviewer/resources/configs",
     ),
     (
+        "configs/rubrics/ai_intro_course_v1.yaml",
+        "paper_reviewer/resources/configs",
+    ),
+    (
         "configs/review_profiles/course_paper_reviewers_v1.yaml",
         "paper_reviewer/resources/configs",
     ),

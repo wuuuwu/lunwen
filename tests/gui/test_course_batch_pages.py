@@ -231,7 +231,7 @@ def test_course_batch_new_page_scans_top_level_and_emits_valid_request(
 ) -> None:
     source = tmp_path / "papers"
     source.mkdir()
-    (source / "B.pdf").write_bytes(b"%PDF-1.4\n")
+    (source / "B.DOCX").touch()
     (source / "a.PDF").write_bytes(b"%PDF-1.4\n")
     nested = source / "nested"
     nested.mkdir()
@@ -248,6 +248,7 @@ def test_course_batch_new_page_scans_top_level_and_emits_valid_request(
     assert not hasattr(page, "discipline_name")
     assert page.preview_model.rowCount() == 2
     assert page.preview_model.data(page.preview_model.index(0, 0)) == "a.PDF"
+    assert page.preview_model.data(page.preview_model.index(1, 0)) == "B.DOCX"
     assert "10 次模型请求" in page.request_estimate.text()
     assert page.output_picker.path() is not None
     assert page.output_picker.path().parent == source

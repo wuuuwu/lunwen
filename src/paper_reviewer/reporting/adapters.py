@@ -32,6 +32,8 @@ class LegacyReportAdapter:
         presentation_profile: ReportPresentationProfile = ReportPresentationProfile.LEGACY,
         submission_metadata: SubmissionMetadata | None = None,
         dimension_scores: Mapping[str, float] | None = None,
+        word_paragraphs: Mapping[str, int] | None = None,
+        pdf_pages: Mapping[str, int] | None = None,
     ) -> ReportDocument:
         return ReportDocument(
             rubric=rubric,
@@ -44,6 +46,8 @@ class LegacyReportAdapter:
             model=model,
             submission_metadata=submission_metadata,
             dimension_scores=(dict(dimension_scores) if dimension_scores is not None else None),
+            word_paragraphs=word_paragraphs,
+            pdf_pages=pdf_pages,
         )
 
     from_report = adapt
@@ -87,6 +91,8 @@ def adapt_report(
     presentation_profile: ReportPresentationProfile = ReportPresentationProfile.LEGACY,
     submission_metadata: SubmissionMetadata | None = None,
     dimension_scores: Mapping[str, float] | None = None,
+    word_paragraphs: Mapping[str, int] | None = None,
+    pdf_pages: Mapping[str, int] | None = None,
 ) -> ReportDocument:
     """Select the compatible adapter while preserving legacy detection rules."""
 
@@ -101,6 +107,8 @@ def adapt_report(
         presentation_profile=presentation_profile,
         submission_metadata=submission_metadata,
         dimension_scores=dimension_scores,
+        word_paragraphs=word_paragraphs,
+        pdf_pages=pdf_pages,
     )
 
 

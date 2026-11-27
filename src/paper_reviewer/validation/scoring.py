@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+from decimal import Decimal
 from statistics import mean
 
 from pydantic import BaseModel, Field
@@ -63,22 +65,46 @@ def aggregate_scores(rubric: RubricProfile, results: list[ReviewerResult]) -> Ag
         for dimension_id, proposal in result.dimension_scores.items():
             if dimension_id in scores:
                 scores[dimension_id].append(proposal.score)
+    policy = rubric.course_scoring
+    anchored = bool(policy and policy.uses_anchored_scoring)
+    free_scores = anchored and not (policy and policy.uses_score_points)
     averages: dict[str, float] = {}
     weighted_total = 0.0
+    precise_total = Decimal(0)
     for dimension in rubric.dimensions:
         values = scores[dimension.dimension_id]
         if not values:
+            if anchored:
+                continue
             raise ValueError(f"missing score for rubric dimension: {dimension.dimension_id}")
         for score in values:
-            if score < dimension.minimum_score or score > dimension.maximum_score:
+            if (
+                not math.isfinite(score)
+                or not dimension.minimum_score <= score <= dimension.maximum_score
+            ):
                 raise ValueError(f"score {score} is outside range for {dimension.dimension_id}")
-        average = mean(values)
-        averages[dimension.dimension_id] = round(average, 4)
-        normalized = (average - dimension.minimum_score) / (
-            dimension.maximum_score - dimension.minimum_score
-        )
-        weighted_total += normalized * dimension.weight
-    total = round(weighted_total / 100 * rubric.aggregation.maximum_total, 2)
+        if free_scores:
+            exact = mean(Decimal(str(score)) for score in values)
+            minimum = Decimal(str(dimension.minimum_score))
+            maximum = Decimal(str(dimension.maximum_score))
+            averages[dimension.dimension_id] = float(exact)
+            precise_total += (
+                (exact - minimum) / (maximum - minimum) * Decimal(str(dimension.weight))
+            )
+        else:
+            average = mean(values)
+            averages[dimension.dimension_id] = round(average, 4)
+            normalized = (average - dimension.minimum_score) / (
+                dimension.maximum_score - dimension.minimum_score
+            )
+            weighted_total += normalized * dimension.weight
+    if len(averages) != len(rubric.dimensions):
+        return AggregatedScore(dimension_scores=averages)
+    total = (
+        float(precise_total / 100 * Decimal(str(rubric.aggregation.maximum_total)))
+        if free_scores
+        else round(weighted_total / 100 * rubric.aggregation.maximum_total, 2)
+    )
     verdict = None
     if rubric.aggregation.passing_score is not None:
         verdict = "pass" if total >= rubric.aggregation.passing_score else "fail"

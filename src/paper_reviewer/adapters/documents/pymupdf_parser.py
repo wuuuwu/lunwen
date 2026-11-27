@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -9,13 +10,16 @@ from typing import Any
 
 import pymupdf
 
-from paper_reviewer.domain.document import BlockType, DocumentBlock, DocumentInfo
+from paper_reviewer.domain.document import (
+    REFERENCE_HEADING_PATTERN,
+    BlockType,
+    DocumentBlock,
+    DocumentInfo,
+    normalize_display_text,
+)
 from paper_reviewer.ports.document_parser import ParsedDocument
 
-_REFERENCE_HEADING_PATTERN = re.compile(
-    r"^(?:references|bibliography|参考文献|参考资料)\s*$",
-    flags=re.IGNORECASE,
-)
+_REFERENCE_HEADING_PATTERN = REFERENCE_HEADING_PATTERN
 _NUMBERED_REFERENCE_PATTERN = re.compile(
     r"^(?:(?:\[\d+\]|\uff3b\d+\uff3d|\d+[.、])\s*|\[?\d+\]?\s+)\S"
 )
@@ -74,15 +78,11 @@ _BARE_PERSON_NAME_PATTERN = re.compile(
     r"桑桂濮牛寿通边扈燕冀浦尚农温别庄晏柴瞿阎充慕连茹习宦艾鱼容向古易慎"
     r"戈廖庾终暨居衡步都耿满弘匡国文寇广禄阙东欧欧阳][\u3400-\u9fff]{1,3}$"
 )
-_INSTITUTION_NAME_PATTERN = re.compile(
-    r"^[\u4e00-\u9fff]{2,16}(?:学院|大学|学校|系|研究院)$"
-)
+_INSTITUTION_NAME_PATTERN = re.compile(r"^[\u4e00-\u9fff]{2,16}(?:学院|大学|学校|系|研究院)$")
 _TITLE_SEMANTIC_PATTERN = re.compile(r"(?:研究|分析|探讨|路径|机制|影响|创新|课程)")
 _HAN_END_PATTERN = re.compile(r"[\u3400-\u9fff]$")
 _HAN_START_PATTERN = re.compile(r"^[\u3400-\u9fff]")
-_ATTACHED_PUNCTUATION_START_PATTERN = re.compile(
-    r"^[，。？\uff01；：、）》】」』—–-]"
-)
+_ATTACHED_PUNCTUATION_START_PATTERN = re.compile(r"^[，。？\uff01；：、）》】」』—–-]")
 
 
 @dataclass(frozen=True)
@@ -138,17 +138,24 @@ class PyMuPDFParser:
                 page_layout: list[_LayoutBlock] = []
                 for raw in raw_blocks:
                     x0, y0, x1, y1, text = raw[:5]
-                    clean = str(text).strip()
+                    clean = unicodedata.normalize("NFKC", str(text)).strip()
                     if not clean:
                         continue
                     block_type = _classify(clean, y0=float(y0), page_height=float(page.rect.height))
+                    # A date or numbered paragraph in the body is not a reference.
+                    # Only a bibliography heading establishes the section boundary.
+                    in_references = any(_REFERENCE_HEADING_PATTERN.fullmatch(h) for h in headings)
+                    if block_type is BlockType.REFERENCE and not in_references:
+                        block_type = BlockType.PARAGRAPH
+                    if re.match(r"^(?:附录|致谢|appendix\b|acknowledg)", clean, re.I):
+                        block_type = BlockType.HEADING
                     if block_type is BlockType.HEADING:
                         headings = [clean]
                     bbox = (float(x0), float(y0), float(x1), float(y1))
                     block = DocumentBlock.create(
                         document_id=document_id,
                         page=page_index,
-                        text=clean,
+                        text=str(text),
                         bbox=bbox,
                         section_path=headings.copy(),
                         block_type=block_type,
@@ -175,7 +182,9 @@ class PyMuPDFParser:
                     "OCR is not enabled"
                 )
             visible_candidate = _find_visible_title(layout_pages)
-            visible_title = visible_candidate.text if visible_candidate else None
+            visible_title = (
+                normalize_display_text(visible_candidate.text) if visible_candidate else None
+            )
             # Embedded PDF metadata is authoring-tool state, not paper text.  Keep it
             # separately for cross-checking and retain a visible-text fallback for the
             # generic (non-course) parser title.
@@ -385,9 +394,7 @@ def _can_merge_title_blocks(previous: _LayoutBlock, current: _LayoutBlock) -> bo
     assert current.block.bbox is not None
     # A byline may use exactly the same font, centring and line spacing as the
     # title.  It is identity metadata, never a continuation of the title.
-    if _is_identity_or_byline(current.raw_text) or _is_unlabelled_english_byline(
-        current.raw_text
-    ):
+    if _is_identity_or_byline(current.raw_text) or _is_unlabelled_english_byline(current.raw_text):
         return False
     largest_size = max(previous.font_size, current.font_size)
     if largest_size <= 0 or abs(previous.font_size - current.font_size) / largest_size > 0.15:
@@ -448,9 +455,7 @@ def _score_title_candidate(
         block_ids=tuple(item.block.block_id for item in group),
         score=score,
         positions=frozenset(range(start, end + 1)),
-        continuation_quality=sum(
-            _title_continuation_quality(item.raw_text) for item in group[1:]
-        ),
+        continuation_quality=sum(_title_continuation_quality(item.raw_text) for item in group[1:]),
     )
 
 
@@ -469,8 +474,7 @@ def _is_excluded_title(text: str) -> bool:
 
 def _is_identity_or_byline(text: str) -> bool:
     return bool(
-        _IDENTITY_OR_BYLINE_PATTERN.search(text)
-        or _EXPLICIT_ENGLISH_BYLINE_PATTERN.fullmatch(text)
+        _IDENTITY_OR_BYLINE_PATTERN.search(text) or _EXPLICIT_ENGLISH_BYLINE_PATTERN.fullmatch(text)
     )
 
 
@@ -504,10 +508,7 @@ def _title_continuation_quality(text: str) -> int:
     compact = re.sub(r"\s+", "", text)
     return int(
         _BARE_PERSON_NAME_PATTERN.fullmatch(compact) is None
-        and (
-            len(compact) >= 2
-            or _ATTACHED_PUNCTUATION_START_PATTERN.match(compact) is not None
-        )
+        and (len(compact) >= 2 or _ATTACHED_PUNCTUATION_START_PATTERN.match(compact) is not None)
     )
 
 

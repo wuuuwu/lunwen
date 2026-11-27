@@ -38,6 +38,7 @@ _STAGE_PREFIXES: tuple[tuple[str, str], ...] = (
     ("submission_metadata", "metadata"),
     ("evidence", "evidence"),
     ("reference", "evidence"),
+    ("course_score_repair", "meta"),
     ("scoring", "scoring"),
     ("review", "reviews"),
     ("audit", "audit"),
@@ -116,6 +117,13 @@ RUN_EVENT_CATALOG: Mapping[str, RunEventDescriptor] = {
     ),
     "panel_completed": _descriptor("panel_completed", "独立专家面板评议完成"),
     "meta_review_started": _descriptor("meta_review_started", "正在汇总 Meta Review"),
+    "course_score_repair_started": _descriptor("course_score_repair_started", "正在补评课程分项"),
+    "course_score_repair_completed": _descriptor(
+        "course_score_repair_completed", "课程分项补评已提交校验"
+    ),
+    "course_score_repair_failed": _descriptor(
+        "course_score_repair_failed", "课程分项补评调用失败"
+    ),
     "meta_completed": _descriptor("meta_completed", "Meta Review 完成"),
     "report_validation_started": _descriptor(
         "report_validation_started", "正在验证并生成报告"

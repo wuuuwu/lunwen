@@ -130,6 +130,19 @@ def load_presentation_profile(run_dir: Path) -> ReportPresentationProfile:
     return metadata.profile
 
 
+def paper_evidence_location(
+    block_id: object,
+    page: object,
+    word_paragraphs: Mapping[str, int] | None = None,
+    *,
+    fallback: str = "论文原文",
+) -> str:
+    if word_paragraphs is not None:
+        number = word_paragraphs.get(block_id) if isinstance(block_id, str) else None
+        return f"第 {number} 段" if number is not None else fallback
+    return f"第 {page} 页" if page is not None else fallback
+
+
 class ReportPresentation:
     """Resolve stable report identifiers into task-facing labels."""
 
@@ -137,9 +150,12 @@ class ReportPresentation:
         self,
         rubric: RubricProfile,
         profile: ReportPresentationProfile = ReportPresentationProfile.LEGACY,
+        *,
+        word_paragraphs: Mapping[str, int] | None = None,
     ) -> None:
         self.rubric = rubric
         self.profile = ReportPresentationProfile(profile)
+        self.word_paragraphs = word_paragraphs
         self.dimension_titles = {
             item.dimension_id: item.title.strip() or "未命名指标"
             for item in rubric.dimensions

@@ -21,6 +21,8 @@ class ReferenceEntry(BaseModel):
     page: int = Field(ge=1)
     doi: str | None = None
     year: int | None = Field(default=None, ge=1000, le=9999)
+    number: int | None = Field(default=None, ge=1)
+    source_block_ids: list[str] = Field(default_factory=list)
 
     @classmethod
     def create(
@@ -31,6 +33,8 @@ class ReferenceEntry(BaseModel):
         page: int,
         doi: str | None = None,
         year: int | None = None,
+        number: int | None = None,
+        source_block_ids: list[str] | None = None,
     ) -> ReferenceEntry:
         normalized_text = _normalize_whitespace(text)
         if not normalized_text:
@@ -45,6 +49,8 @@ class ReferenceEntry(BaseModel):
             page=page,
             doi=normalized_doi,
             year=year,
+            number=number,
+            source_block_ids=source_block_ids or [block_id],
         )
 
     @property

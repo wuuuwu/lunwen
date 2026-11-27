@@ -1,0 +1,379 @@
+schema_version: '1'
+rubric_id: ai-intro-course-assessment
+version: 0.4.0-experimental
+title: 人工智能导论课程作业（样例校准实验版）
+applicable_levels:
+- undergraduate
+applicable_paper_types:
+- course_paper_pdf
+evaluation_mode: course_assessment
+experimental: true
+validation_notice: 六维均以85分为锚点，按档位描述在0–100分内给分。权重为系统设计值，本版尚无独立校准。
+dimensions:
+- dimension_id: task_completion
+  title: 课程任务完成度
+  description: 以封面确认的课程任务为准。正常完成且有清晰主题可达80以上；有明确主线、围绕任务展开的个人分析可达85以上；成熟整合体现90以上。不得要求发表级创新。
+  weight: 25
+  minimum_score: 0
+  maximum_score: 100
+  checks:
+  - 是否围绕课程论文任务形成明确、完整且相关的内容。
+  - 关键组成部分是否齐全，篇幅与完成程度是否符合一般课程要求。
+  anchors:
+  - label: 核心任务严重缺失
+    minimum: 0
+    maximum: 59
+    description: 核心课程任务未形成，明显偏题、只有提纲占位或核心部分实质缺失；本批无数值样本，不自动保底及格。
+  - label: 基本完成但不足明显
+    minimum: 60
+    maximum: 69
+    description: 基本回应课程主题，但主要组成或任务展开明显不足，尚需较多补充才能构成完整作业。
+  - label: 有整理和基本理解
+    minimum: 70
+    maximum: 79
+    description: 完成基本整理，主题相关但展开主要为复述罗列，作者的任务重点或结论尚不清楚。
+  - label: 良好（80–84）
+    minimum: 80
+    maximum: 84
+    description: 正常完整完成作业，主题明确，有局部展开不足。
+  - label: 良好（85–89）
+    minimum: 85
+    maximum: 89
+    description: 围绕明确的中心问题完成课程任务，主要组成齐全，结论回应开头提出的问题。
+  - label: 优秀（90–94）
+    minimum: 90
+    maximum: 94
+    description: 取舍得当，主要部分始终回应中心问题，结论完整汇集此前的分析。
+  - label: 突出（95–100）
+    minimum: 95
+    maximum: 100
+    description: 全文持续深化中心问题，任务、材料及结论的整合表现突出。
+  evidence_policy: &id001
+    paper_evidence_required: true
+    external_evidence_required: false
+    minimum_references: 1
+  reviewer_tags:
+  - course_requirements
+- dimension_id: course_knowledge_application
+  title: 课程知识理解与运用
+  description: 重点看课程核心概念理解及其与问题的联系。综述可比较归纳，应用可解释场景，思辨可讨论理由，实践可解释工具表现。不统一要求算法推导。
+  weight: 25
+  minimum_score: 0
+  maximum_score: 100
+  checks:
+  - 课程核心概念、理论或方法的理解是否准确。
+  - 是否能将课程知识用于解释、分析或解决论文所讨论的问题。
+  anchors:
+  - label: 核心任务严重缺失
+    minimum: 0
+    maximum: 59
+    description: 核心概念严重误解或内容与课程知识几乎无关，导致基本理解不能成立。
+  - label: 基本完成但不足明显
+    minimum: 60
+    maximum: 69
+    description: 出现多处明显概念误解，妨碍解释主要问题；虽然涉及课程名词，但关键关系尚未理解。
+  - label: 有整理和基本理解
+    minimum: 70
+    maximum: 79
+    description: 具备基本整理与理解，但知识基本仅被复述罗列，尚未形成与论文问题的有效联系，或中心概念混淆影响主要分析。
+  - label: 良好（80–84）
+    minimum: 80
+    maximum: 84
+    description: 核心理解基本准确并能联系主题，存在局部概念简化。
+  - label: 良好（85–89）
+    minimum: 85
+    maximum: 89
+    description: 核心概念基本准确，能用课程知识解释具体案例、场景或实践结果。
+  - label: 优秀（90–94）
+    minimum: 90
+    maximum: 94
+    description: 在主要部分持续用准确的课程概念解释现象、比较观点或反思结果。
+  - label: 突出（95–100）
+    minimum: 95
+    maximum: 100
+    description: 准确整合相关概念，清楚交代解释的适用范围，表现持续突出。
+  evidence_policy: *id001
+  reviewer_tags:
+  - course_requirements
+- dimension_id: argument_evidence
+  title: 论证与证据
+  description: 依据论文类型判断理由、案例、材料和结论的关联。个人比较、联系和反思体现原创性；无实验、问卷或新算法本身不扣分。区分课程作业与发表论文。
+  weight: 20
+  minimum_score: 0
+  maximum_score: 100
+  checks:
+  - 主要观点、材料与结论之间是否形成清楚的论证关系。
+  - 关键论断是否有相关证据支持，是否避免无依据的外推。
+  anchors:
+  - label: 核心任务严重缺失
+    minimum: 0
+    maximum: 59
+    description: 缺少可辨识的中心观点或理由，材料与结论严重脱节，以致主要论点无法成立。
+  - label: 基本完成但不足明显
+    minimum: 60
+    maximum: 69
+    description: 基本观点可辨，但关键理由与材料有较明显断裂，主要结论需要大量补充才能得到基本支持。
+  - label: 有整理和基本理解
+    minimum: 70
+    maximum: 79
+    description: 主要为资料复述与观点并列，缺少作者对材料的分析联系；独立判断或支撑关系较薄弱。
+  - label: 良好（80–84）
+    minimum: 80
+    maximum: 84
+    description: 主要观点有相关理由或材料，局部支撑不足。
+  - label: 良好（85–89）
+    minimum: 85
+    maximum: 89
+    description: 主要观点有材料支撑，作者说明了材料为何支持结论，并形成自己的判断。
+  - label: 优秀（90–94）
+    minimum: 90
+    maximum: 94
+    description: 材料与推理关系贯穿主要论点，能比较证据、回应重要异议或交代取舍。
+  - label: 突出（95–100）
+    minimum: 95
+    maximum: 100
+    description: 主要结论均有充分推理支撑，对证据和局限的处理持续突出。
+  evidence_policy: *id001
+  reviewer_tags:
+  - argumentation
+- dimension_id: structure_logic
+  title: 结构与逻辑
+  description: 按主线、段落衔接、观点发展评价。80以上结构清楚，85以上材料组织服务观点，90以上推理组织成熟。
+  weight: 15
+  minimum_score: 0
+  maximum_score: 100
+  checks:
+  - 文章层次是否清晰，内容安排是否围绕中心问题展开。
+  - 段落和章节之间是否衔接自然，推理是否前后一致。
+  anchors:
+  - label: 核心任务严重缺失
+    minimum: 0
+    maximum: 59
+    description: 整体结构难以辨识，主要内容相互矛盾或严重错乱，影响基本理解。
+  - label: 基本完成但不足明显
+    minimum: 60
+    maximum: 69
+    description: 虽然有章节，但主要论点的先后关系明显混乱，需要反复重组才能理解。
+  - label: 有整理和基本理解
+    minimum: 70
+    maximum: 79
+    description: 基本层次可辨，但大部分内容仍是并列堆放，中心线索较弱或多处跳转影响理解。
+  - label: 良好（80–84）
+    minimum: 80
+    maximum: 84
+    description: 结构清楚，有若干过渡或重点安排不足。
+  - label: 良好（85–89）
+    minimum: 85
+    maximum: 89
+    description: 主线清楚，章节顺序服务于中心问题，读者能跟随观点的发展。
+  - label: 优秀（90–94）
+    minimum: 90
+    maximum: 94
+    description: 主要章节自然递进，中心论点和推理关系清楚，允许局部衔接问题。
+  - label: 突出（95–100）
+    minimum: 95
+    maximum: 100
+    description: 全文组织和取舍突出，观点推进和收束持续成熟。
+  evidence_policy: *id001
+  reviewer_tags:
+  - argumentation
+- dimension_id: writing_expression
+  title: 文字表达
+  description: 重可理解、清晰和术语基本准确。日常场景和个人体验允许自然表达，局部措辞改善不扩大为全篇严重缺陷。
+  weight: 10
+  minimum_score: 0
+  maximum_score: 100
+  checks:
+  - 用词、语句和段落表达是否清楚，是否存在影响理解的错误。
+  - 语体、格式、图表或符号是否保持基本一致和可读。
+  anchors:
+  - label: 核心任务严重缺失
+    minimum: 0
+    maximum: 59
+    description: 大量语句无法理解，主要观点不能通过现有文字有效传达。
+  - label: 基本完成但不足明显
+    minimum: 60
+    maximum: 69
+    description: 频繁且实质的语法、搭配或缺漏问题，使读者需要反复猜测主要观点；须有多处原文证据，不能仅凭数个错字认定。
+  - label: 有整理和基本理解
+    minimum: 70
+    maximum: 79
+    description: 全文基本能理解，但持续存在明显表达障碍，阅读流畅性受到较大影响。引用对应问题不在此重复计分。
+  - label: 良好（80–84）
+    minimum: 80
+    maximum: 84
+    description: 整体表达可理解，较多长句或不顺处影响流畅。
+  - label: 良好（85–89）
+    minimum: 85
+    maximum: 89
+    description: 表达清楚通顺，术语使用基本准确，局部措辞瑕疵不影响理解。
+  - label: 优秀（90–94）
+    minimum: 90
+    maximum: 94
+    description: 主要内容表达稳定清楚，措辞与术语准确，偶发瑕疵不影响阅读。
+  - label: 突出（95–100）
+    minimum: 95
+    maximum: 100
+    description: 全文表达准确、自然且简洁，关键术语和复杂论述处理突出。
+  evidence_policy: *id001
+  reviewer_tags:
+  - writing_norms
+- dimension_id: citation_format
+  title: 引用格式规范
+  description: 仅占5%，据统一文献对应结果核对条目、正文标注和必要著录信息。严格区分文末条目数与正文已引用编号，均使用document_checks，不推测文献数量。对应问题主要在本维度计分；核验困难不等于虚假。
+  weight: 5
+  minimum_score: 0
+  maximum_score: 100
+  checks:
+  - 正文引用与参考文献条目是否能够相互对应。
+  - 引用标注和参考文献格式是否基本统一、信息是否足以识别来源。
+  anchors:
+  - label: 核心任务严重缺失
+    minimum: 0
+    maximum: 59
+    description: 确认课程要求引用但主体材料完全无法识别来源，或参考文献核心部分缺失；解析边界未知时只能复核，不能直接落此档。
+  - label: 基本完成但不足明显
+    minimum: 60
+    maximum: 69
+    description: 正文与文末对应严重缺失，并有较多必要著录信息缺漏，主要来源难以识别；需以统一文献检查和具体条目为据。
+  - label: 有整理和基本理解
+    minimum: 70
+    maximum: 79
+    description: 文末有资料，但较多正文标注缺失或信息不完整，部分具体来源尚需补全；不把它扩展为知识、论证或诚信违规结论。
+  - label: 良好（80–84）
+    minimum: 80
+    maximum: 84
+    description: 主要来源基本可识别，存在部分对应或著录短板。
+  - label: 良好（85–89）
+    minimum: 85
+    maximum: 89
+    description: 关键论断与来源大体对应，主要资料可以追溯，著录信息基本完整。
+  - label: 优秀（90–94）
+    minimum: 90
+    maximum: 94
+    description: 主要引用对应明确，信息可识别，体例一致，少量瑕疵不影响追溯。
+  - label: 突出（95–100）
+    minimum: 95
+    maximum: 100
+    description: 全文引用对应清楚，来源易于追溯，著录规范且一致。
+  evidence_policy: *id001
+  reviewer_tags:
+  - writing_norms
+hard_rules: []
+aggregation:
+  method: weighted_mean
+  passing_score: 60
+  maximum_total: 100
+scoring_enabled: true
+course_scoring:
+  version: ai-intro-policy-5
+  dimension_scale: anchored
+  context: 面向人工智能导论通识课程期末作业。允许技术综述、应用分析、思辨讨论、实践体验及混合类型。遵循本配置与实际课程材料，历史均分仅为观察，不按分布调分，不保底及格。
+  strict_evidence: true
+  issue_ownership_version: citation-facts-v2
+  calibration_version: ai-intro-exemplars-2-uncalibrated
+  interval_half_width: 3
+  interval_method: heuristic
+  development_sample_count: 0
+  grade_boundaries:
+  - minimum: 0
+    label: 核心任务严重缺失
+  - minimum: 60
+    label: 基本完成但不足明显
+  - minimum: 70
+    label: 有整理和基本理解
+  - minimum: 80
+    label: 良好（80–84）
+  - minimum: 85
+    label: 良好（85–89）
+  - minimum: 90
+    label: 优秀（90–94）
+  - minimum: 95
+    label: 突出（95–100）
+  requirements:
+  - requirement_id: course-components
+    description: A4课程论文，包含题目、摘要、关键词、正文、参考文献。
+    source: course_material
+    confirmed: true
+    evidence: 本批课程试题封面“要求”原文；代表样例006、002、137等。
+  - requirement_id: course-length
+    description: 字数不得少于3000；原要求未明确字数统计范围，本系统提供正文口径，临界或口径分歧需核验，不据此自动认定不达标。
+    source: course_material
+    confirmed: true
+    evidence: 本批课程试题封面“字数不得少于3000”。正文口径为系统实现值。
+  - requirement_id: course-understanding
+    description: 完整体现对课题的理解，语言流畅，思路清晰，层次分明。
+    source: course_material
+    confirmed: true
+    evidence: 本批课程试题封面要求。
+  - requirement_id: ai-disclosure-advice
+    description: 建议说明AI辅助过程；并非已确认的统一强制要求。
+    source: system_suggestion
+    confirmed: false
+    evidence: 作业封面没有统一要求AI声明。
+  - requirement_id: historical-scale
+    description: 145条已评分记录均分83.81，68.3%位于80–89。仅用于观察尺度，不构成学生必须达到的分布。
+    source: sample_observation
+    confirmed: false
+    evidence: 教师评分尺度调查报告，2026-11。
+  examples:
+  - example_id: E01
+    paper_type: 思辨讨论
+    score_band: 60–69
+    description: 围绕自我指涉和关系网络展开本体论、认识论、伦理政治三层讨论，有独立视角；把“知识无存于参数”等绝对判断直接当结论，哲学类比替代技术解释，支撑与转折薄弱。
+    boundary_explanation: 结构与个人思考使其超出核心任务严重缺失；关键解释和论据关系尚未形成，未达到70档的基本准确归纳。无实验不是理由。
+  - example_id: E02
+    paper_type: 技术综述
+    score_band: 70–79
+    description: 按架构、预训练微调、RLHF、发展阶段和挑战组织ChatGPT综述，解码器掩码注意力有解释；主要逐项介绍，部分规模数字、未来开源趋势缺清楚出处和比较依据。
+    boundary_explanation: 超出60档的概念结构不足，具备系统整理；观点之间的分析联系和证据支撑较弱，不能仅因篇幅完整就进入80档。
+  - example_id: E03
+    paper_type: 应用分析
+    score_band: 70–79
+    description: 能罗列教育、自动驾驶的功能与风险，讨论教师分工和生活场景；“事故率降低90%以上”等数字没有对应来源，教育与驾驶的分析多为清单。
+    boundary_explanation: 基本理解和多场景举例支持70档；独立比较与论证支撑不足以进入80档。实际文末有1条文献，不能复述“全文无文献”的评语。
+  - example_id: E04
+    paper_type: 应用分析与思辨
+    score_band: 80–84
+    description: 围绕人机交互能力给出基础操作、认知协作、伦理反思框架，并联系高校社会个人培养路径；结构完整，宏观比例数据和具体培养策略的材料联系还可加强。
+    boundary_explanation: 比70档罗列更有组织且基本理解清楚；策略较原则化、数据出处未逐项对应，离85档的有支撑个人判断还有距离。缺问卷不是扣分理由。
+  - example_id: E05
+    paper_type: 思辨讨论
+    score_band: 80–84
+    description: 围绕价值伦理、社会结构、全生命周期治理联结不同视角，形成完整框架；对“马克”“北邮”“清华”观点归属与具体场景的论据还需核实。
+    boundary_explanation: 有清晰框架和概念联系，超过70档；不能把观点归属不清和概念化分析当成熟证据，85档仍需加强理由联系。不得未经核验断言文献虚构。
+  - example_id: E06
+    paper_type: 实践体验
+    score_band: 80–84
+    description: 记录猕猴桃形态解构从拍摄、豆包提示词、Midjourney参数探索到手绘调整的过程，说明AI与艺术主体判断分工；反思有重复，文献与实践判断的对应仍弱。
+    boundary_explanation: 分阶段过程和选择理由超过简单罗列；结果比较和材料对应尚不够充分，不因使用多款工具就进入85以上；无算法创新不扣分。
+  - example_id: E07
+    paper_type: 应用分析
+    score_band: 85–89
+    description: 按学习与生活场景、数字鸿沟隐私偏见、协同措施组织，结合考研APP和长辈模式等例子，有主动反思；部分把联网与数字化泛称AI，表达有口语化与过度概括。
+    boundary_explanation: 场景观点和应对措施关联支持85档；概念边界及关键数字来源影响更成熟的90档，不把主动AI声明作为额外加分门槛。
+  - example_id: E08
+    paper_type: 实践体验
+    score_band: 85–89
+    description: 用同一校园秋景主题比较ChatGPT与文心一言文字，再记录Midjourney提示词迭代、细节失真与人的选择，形成主体性反思。
+    boundary_explanation: 任务、过程、比较、局限有联系，超过80档的一般完成；结论仍偏经验归纳，比较证据和论述成熟度未充分达到90档。
+  - example_id: E09
+    paper_type: 思辨讨论
+    score_band: 85–89
+    description: 以从提问到输出为主线连接批判性思维、横向阅读、同理心和工具协作，提供偏见检查单等方法；部分因果概括过强。
+    boundary_explanation: 个人问题判断和可操作路径支持85档；对大学生群体的泛化及归因尚不足90档。原Word有8条尾注，主文文本中的空[]是提取遗漏，不是学生没有引用。
+  - example_id: E10
+    paper_type: 技术综述
+    score_band: 90–94
+    description: 从Transformer、预训练微调对齐串起GPT发展、多模态与智能体，区分编码器与解码器注意力，说明GPT-4参数未公开；挑战与技术路线有递进联系。
+    boundary_explanation: 相较85档具更成熟的概念组织和主线；仍有“预测练”术语误写、对推理的绝对表述及挑战论证偏概括，未充分达到95档突出水平。
+  - example_id: E11
+    paper_type: 应用分析与思辨
+    score_band: 90–94
+    description: 以AI换脸公益诉讼、自动驾驶等级责任、就业结构连到隐私保护与治理路径，案例具体；正文“最高L3”和所列L4案例存在内部张力，仍需限定事实与时间。
+    boundary_explanation: 案例与观点联系成熟超过85档；内部事实边界和局部编号表达问题限制95档，教师高分不抹去这些事实提示。
+  - example_id: E12
+    paper_type: 实践体验与应用分析
+    score_band: 95–100
+    description: 用同一物理问题比较三工具结构与信息，原稿含回答截图、比较表、雷达图；给出海报与动画工作流，报告201份有效问卷及访谈方法，并附问卷。
+    boundary_explanation: 在课程作业中过程材料、比较维度与反思整合突出；不要求发表级实验。调查真实性仍应核验，不能因为有问卷就自动高分；AI机理表述过度简化应保留事实提醒。

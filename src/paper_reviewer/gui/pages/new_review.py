@@ -30,7 +30,7 @@ from paper_reviewer.gui.models import (
 from paper_reviewer.gui.pages.new_review_validation import (
     build_review_request,
     evaluate_start_state,
-    is_valid_pdf,
+    is_valid_paper,
     model_choices,
     paper_info_text,
     resolve_profile_for_rubric,
@@ -102,10 +102,12 @@ class NewReviewPage(QWidget):
         self.discipline_name_error = self._error_label()
         form.addRow("", self.discipline_name_error)
 
-        self.paper_picker = PathPicker(suffix=".pdf", placeholder="拖放或选择一个 PDF 文件")
+        self.paper_picker = PathPicker(
+            suffix=(".pdf", ".doc", ".docx"), placeholder="拖放或选择 PDF 或 Word 论文"
+        )
         self.paper_picker.browse_requested.connect(self._browse_paper)
         self.paper_picker.path_changed.connect(self._inputs_changed)
-        form.addRow("论文 PDF", self.paper_picker)
+        form.addRow("论文文件", self.paper_picker)
 
         self.paper_info = QLabel("尚未选择文件")
         self.paper_info.setProperty("fluentType", "secondary")
@@ -253,7 +255,9 @@ class NewReviewPage(QWidget):
             self._update_start_state()
 
     def _browse_paper(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "选择论文 PDF", "", "PDF 文件 (*.pdf)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择论文文件", "", "论文文件 (*.pdf *.doc *.docx)"
+        )
         if path:
             self.paper_picker.set_path(path)
 
@@ -426,10 +430,10 @@ class NewReviewPage(QWidget):
             self._set_error(self.discipline_name_error, message)
         paper = self.paper_picker.path()
         self.paper_info.setText(paper_info_text(paper))
-        if is_valid_pdf(paper):
+        if is_valid_paper(paper):
             self.paper_picker.set_invalid(None)
         elif paper:
-            self.paper_picker.set_invalid("请选择存在的 PDF 文件")
+            self.paper_picker.set_invalid("请选择存在的 PDF 或 Word 论文")
         self._update_start_state()
 
     def _update_start_state(self) -> None:
@@ -508,7 +512,7 @@ class NewReviewPage(QWidget):
         rubric = self.rubric_picker.path()
         if (
             paper is None
-            or not is_valid_pdf(paper)
+            or not is_valid_paper(paper)
             or rubric is None
         ):
             self._inputs_changed()

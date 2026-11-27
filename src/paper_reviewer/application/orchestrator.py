@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import BaseModel
 from sqlalchemy.exc import StatementError
 
 from paper_reviewer.adapters.persistence.repositories import (
@@ -22,7 +23,31 @@ from paper_reviewer.adapters.persistence.repositories import (
 from paper_reviewer.agents.meta_reviewer import run_meta_reviewer
 from paper_reviewer.agents.panel_reviewer import run_panel_reviewer
 from paper_reviewer.agents.reviewer import run_reviewer
-from paper_reviewer.application.artifacts import RunArtifactStore
+from paper_reviewer.application.artifacts import RunArtifactStore, SourceTextEntry
+from paper_reviewer.application.course_extraction import (
+    CourseExtractionResult,
+    extract_course_document,
+    validate_course_extraction,
+)
+from paper_reviewer.application.course_extraction_input import build_course_extraction_input
+from paper_reviewer.application.course_extraction_view import (
+    AI_EXTRACTED_CHECKS_VERSION,
+    build_extracted_review_view,
+)
+from paper_reviewer.application.course_score_repair_trace import CourseScoreRepairTrace
+from paper_reviewer.application.course_scoring import (
+    accept_targeted_course_repair,
+    apply_course_repair,
+    consolidate_course_reviews,
+    course_dimensions_needing_fresh_evidence,
+    fixed_course_scoring_issues,
+    score_summary,
+    withhold_invalid_course_scores,
+)
+from paper_reviewer.application.document_checks import (
+    ordered_blocks,
+    restore_course_student_blocks,
+)
 from paper_reviewer.application.evidence_builder import build_external_evidence
 from paper_reviewer.application.metadata_extractor import (
     extract_submission_metadata,
@@ -38,11 +63,13 @@ from paper_reviewer.application.reference_checker import (
     MAX_EXTRACTED_REFERENCES,
     check_references,
     extract_references,
+    references_from_course_structure,
 )
 from paper_reviewer.application.review_planner import ReviewPlan, build_review_plan
 from paper_reviewer.application.run_events import project_run_event
 from paper_reviewer.application.state_machine import transition
 from paper_reviewer.config import ReviewerProfile, ReviewProfile, Settings
+from paper_reviewer.domain.course_assessment import CourseDocumentChecks
 from paper_reviewer.domain.document import DocumentBlock, DocumentInfo, normalize_text
 from paper_reviewer.domain.evidence import EvidenceItem
 from paper_reviewer.domain.provider import ProviderSnapshot
@@ -81,12 +108,18 @@ from paper_reviewer.validation.audits import (
     audit_reviews,
     reviewer_reference_errors,
 )
+from paper_reviewer.validation.evidence_references import EvidenceIndex
 from paper_reviewer.validation.panel import (
     build_human_review_summary,
     decide_expert_panel,
     decide_panel,
 )
 from paper_reviewer.validation.scoring import aggregate_scores
+
+
+class _CourseExtractionCheckpoint(BaseModel):
+    input_signature: str
+    result: CourseExtractionResult
 
 
 class SanitizedDatabaseError(RuntimeError):
@@ -176,7 +209,7 @@ class ReviewOrchestrator:
         resolved_input = await asyncio.to_thread(input_path.resolve)
         input_hash = await asyncio.to_thread(_file_hash, input_path)
         if expected_input_hash is not None and input_hash != expected_input_hash:
-            raise ValueError("课程论文源 PDF 在批次创建后发生变化，请重新创建批次。")
+            raise ValueError("课程论文源文件 在批次创建后发生变化，请重新创建批次。")
         discipline_profile_text = (
             await asyncio.to_thread(discipline_profile.read_text, encoding="utf-8")
             if discipline_profile is not None
@@ -251,9 +284,7 @@ class ReviewOrchestrator:
             panel_profile = None
         expected_input_hash_value = context.get("expected_input_hash")
         expected_input_hash = (
-            str(expected_input_hash_value)
-            if isinstance(expected_input_hash_value, str)
-            else None
+            str(expected_input_hash_value) if isinstance(expected_input_hash_value, str) else None
         )
         pipeline = PipelineContext(
             run=run,
@@ -269,7 +300,10 @@ class ReviewOrchestrator:
         )
         try:
             await self._execute_ingest_stage(pipeline)
-            await self._execute_submission_metadata_stage(pipeline)
+            extraction_issue = await self._execute_submission_metadata_stage(pipeline)
+            if extraction_issue is not None:
+                await self._finish_course_without_structure(pipeline, extraction_issue)
+                return run
             await self._execute_evidence_stage(pipeline)
             await self._execute_reviews_stage(pipeline)
             await self._execute_audit_stage(pipeline)
@@ -330,27 +364,55 @@ class ReviewOrchestrator:
                 pipeline.expected_input_hash is not None
                 and parsed.info.sha256 != pipeline.expected_input_hash
             ):
-                raise ValueError(
-                    "课程论文源 PDF 在解析期间发生变化，请重新创建批次。"
-                )
+                raise ValueError("课程论文源文件 在解析期间发生变化，请重新创建批次。")
             await self.documents.add_blocks(run.run_id, parsed.blocks)
             artifacts.write_model("document.json", parsed.info)
+            artifacts.write_json(
+                "source-text-map.json",
+                [
+                    {
+                        "block_id": b.block_id,
+                        "page": b.page,
+                        "bbox": b.bbox,
+                        **(
+                            {"paragraph_number": b.paragraph_number}
+                            if b.paragraph_number is not None
+                            else {}
+                        ),
+                        "raw_text": b.raw_text if b.raw_text is not None else b.text,
+                        "normalized_text": b.text,
+                    }
+                    for b in parsed.blocks
+                ],
+            )
             await self._complete_stage(run, "ingest", RunStatus.INGESTED)
             pipeline.document = parsed.info
         else:
             pipeline.document = artifacts.load_model("document.json", DocumentInfo)
-        pipeline.blocks = await self.documents.list_blocks(run.run_id)
+        blocks = await self.documents.list_blocks(run.run_id)
+        if artifacts.exists("source-text-map.json"):
+            source_map = {
+                entry.block_id: entry
+                for entry in artifacts.load_model_list("source-text-map.json", SourceTextEntry)
+            }
+            blocks = [
+                block.model_copy(
+                    update={
+                        "raw_text": entry.raw_text,
+                        "paragraph_number": entry.paragraph_number,
+                    }
+                )
+                if (entry := source_map.get(block.block_id)) is not None
+                else block
+                for block in blocks
+            ]
+        pipeline.blocks = ordered_blocks(blocks)
 
-    async def _execute_submission_metadata_stage(self, pipeline: PipelineContext) -> None:
-        """Extract course submission metadata once, then blind downstream reviewers.
-
-        The artifact itself is the checkpoint.  It is deliberately separate from
-        ``completed_stages`` so thesis-edition state strings and stage ordering stay
-        unchanged.  Only non-sensitive extraction diagnostics enter the trace.
-        """
+    async def _execute_submission_metadata_stage(self, pipeline: PipelineContext) -> str | None:
+        """Prepare the identity-free course evidence view and return any terminal read issue."""
 
         if not pipeline.course_assessment:
-            return
+            return None
         assert pipeline.document is not None
         artifacts = RunArtifactStore(pipeline.run_dir)
         metadata_path = pipeline.run_dir / "submission-metadata.json"
@@ -375,8 +437,82 @@ class ReviewOrchestrator:
                 {"warning_count": len(metadata.warnings)},
             )
         pipeline.submission_metadata = metadata
-        pipeline.blocks = _blind_course_blocks(pipeline.blocks, metadata)
+        saved = artifacts.load_optional_model("course-extraction.json", _CourseExtractionCheckpoint)
+        if saved is None and artifacts.exists("document-checks.json"):
+            # Previously started course runs must keep the evidence used by their checkpoints.
+            checks = artifacts.load_model("document-checks.json", CourseDocumentChecks)
+            pipeline.document_checks = checks
+            pipeline.blocks = _blind_course_blocks(
+                restore_course_student_blocks(pipeline.blocks, checks), metadata
+            )
+            pipeline.document = _blind_course_document(pipeline.document, metadata)
+            return None
+
+        source = build_course_extraction_input(
+            pipeline.document,
+            pipeline.blocks,
+            student_name=_course_metadata_value(metadata, "student_name"),
+            student_id=_course_metadata_value(metadata, "student_id"),
+        )
+        signature = hashlib.sha256(
+            json.dumps(
+                [(block.block_id, block.text) for block in source.blocks], ensure_ascii=False
+            ).encode("utf-8")
+        ).hexdigest()
+        run_id = pipeline.run.run_id
+        if saved is None:
+            self._append_trace(run_id, "course_extraction_started", {})
+            result = await extract_course_document(self.model, source)
+            artifacts.write_model(
+                "course-extraction.json",
+                _CourseExtractionCheckpoint(input_signature=signature, result=result),
+            )
+            self._append_trace(
+                run_id,
+                "course_extraction_completed",
+                {"accepted": result.extraction is not None, "attempts": len(result.attempts)},
+            )
+        else:
+            result = saved.result
+            if saved.input_signature != signature or result.source_sha256 != source.source_sha256:
+                return "课程论文结构记录与当前原文输入不一致，请核对原稿后重新评测。"
+
+        extraction = result.extraction
+        if extraction is None:
+            if not source.blocks:
+                return "课程论文没有可供提取的原文块，请核对原稿。"
+            return "AI 结构提取两次均未通过，尚无可用于评分的结构，请核对原稿及提取记录。"
+        if saved is not None and validate_course_extraction(
+            extraction, len(source.blocks), source_texts=[block.text for block in source.blocks]
+        ):
+            return "已保存的 AI 结构无法与原文定位对应，请核对原稿及提取记录。"
+
+        checks, pipeline.blocks, _ = build_extracted_review_view(source, extraction)
+        pipeline.document_checks = checks
+        if artifacts.load_optional_model("document-checks.json", CourseDocumentChecks) != checks:
+            artifacts.write_model("document-checks.json", checks)
         pipeline.document = _blind_course_document(pipeline.document, metadata)
+        return None
+
+    async def _finish_course_without_structure(
+        self, pipeline: PipelineContext, reason: str
+    ) -> None:
+        if "report" in pipeline.run.completed_stages:
+            return
+        artifacts = RunArtifactStore(pipeline.run_dir)
+        summary = score_summary(pipeline.rubric, None, reasons=[reason])
+        pipeline.audit = AuditReport(warnings=[reason])
+        pipeline.meta = MetaReview(
+            run_id=pipeline.run.run_id,
+            overall_summary="原文结构尚待核对，评分环节暂缓。",
+            findings=[],
+            human_checks=[reason],
+            course_score_summary=summary,
+        )
+        artifacts.write_model("audit.json", pipeline.audit)
+        artifacts.write_model("meta-review.json", pipeline.meta)
+        artifacts.write_model("score-summary.json", summary)
+        await self._execute_report_stage(pipeline)
 
     async def _execute_evidence_stage(self, pipeline: PipelineContext) -> None:
         run = pipeline.run
@@ -391,13 +527,16 @@ class ReviewOrchestrator:
                 query=pipeline.document.title or "academic paper",
                 clients=self.scholarly_clients,
             )
-            extracted_references = extract_references(
-                pipeline.blocks,
-                max_references=min(
-                    self.settings.max_reference_checks + 1,
-                    MAX_EXTRACTED_REFERENCES,
-                ),
-            )
+            max_references = min(self.settings.max_reference_checks + 1, MAX_EXTRACTED_REFERENCES)
+            checks = pipeline.document_checks
+            if checks is not None and checks.version == AI_EXTRACTED_CHECKS_VERSION:
+                extracted_references = references_from_course_structure(
+                    checks, pipeline.blocks, max_references=max_references
+                )
+            else:
+                extracted_references = extract_references(
+                    pipeline.blocks, max_references=max_references
+                )
             reference_entries = extracted_references[: self.settings.max_reference_checks]
             if reference_entries and (self.web_search_client is not None or self.scholarly_clients):
                 self._append_trace(
@@ -688,6 +827,9 @@ class ReviewOrchestrator:
         meta_status = RunStatus.SYNTHESIZING if pipeline.dual_advisory else RunStatus.META_REVIEWING
         if run.status != meta_status:
             await self._set_status(run, meta_status, "meta_review_started")
+        score_reasons: list[str] = []
+        if pipeline.course_assessment:
+            pipeline.results, score_reasons = await self._check_course_scores(pipeline)
         meta = await run_meta_reviewer(
             run_id=run.run_id,
             model=self.model,
@@ -710,12 +852,197 @@ class ReviewOrchestrator:
             meta.total_score = None
             meta.verdict = None
         else:
-            aggregated = aggregate_scores(pipeline.rubric, pipeline.results)
-            meta.total_score = aggregated.total_score
-            meta.verdict = aggregated.verdict
+            aggregated = (
+                aggregate_scores(pipeline.rubric, pipeline.results) if not score_reasons else None
+            )
+            meta.total_score = aggregated.total_score if aggregated else None
+            meta.verdict = aggregated.verdict if aggregated else None
+            if pipeline.course_assessment:
+                from paper_reviewer.application.course_scoring import course_grade
+
+                meta.dimension_assessments = {
+                    key: value
+                    for result in pipeline.results
+                    for key, value in result.dimension_scores.items()
+                }
+                meta.document_checks = pipeline.document_checks
+                meta.course_score_summary = score_summary(
+                    pipeline.rubric, meta.total_score, reasons=score_reasons
+                )
+                policy = pipeline.rubric.course_scoring
+                grade_score = (
+                    meta.course_score_summary.suggested_score
+                    if policy and policy.uses_anchored_scoring
+                    else meta.total_score
+                )
+                meta.verdict = course_grade(pipeline.rubric, grade_score)
+                selected = {f.finding_id: f for f in meta.findings}
+                observation_checks: list[str] = []
+                for result in pipeline.results:
+                    for finding in result.findings:
+                        requires_verification = (
+                            finding.needs_human_check or finding.observation_kind == "verification"
+                        )
+                        if finding.affects_score or requires_verification:
+                            selected[finding.finding_id] = finding
+                        if requires_verification:
+                            observation_checks.append(finding.claim)
+                meta.findings = [
+                    f
+                    for f in selected.values()
+                    if f.needs_human_check
+                    or f.observation_kind == "verification"
+                    or not f.duplicate_group
+                    or f.duplicate_group == f.finding_id
+                ]
+                meta.human_checks = list(
+                    dict.fromkeys(meta.human_checks + observation_checks + score_reasons)
+                )
         artifacts.write_model("meta-review.json", meta)
+        if meta.course_score_summary is not None:
+            artifacts.write_model("score-summary.json", meta.course_score_summary)
         pipeline.meta = meta
         await self._complete_stage(run, "meta", RunStatus.VALIDATING)
+
+    async def _check_course_scores(
+        self, pipeline: PipelineContext
+    ) -> tuple[list[ReviewerResult], list[str]]:
+        """One targeted consistency repair; unresolved scores remain advisory-pending."""
+        artifacts = RunArtifactStore(pipeline.run_dir)
+        structure_headings = _course_heading_payload(pipeline.document_checks)
+        if not artifacts.exists("raw-course-reviews.json"):
+            artifacts.write_model_list("raw-course-reviews.json", pipeline.results)
+        results, errors = consolidate_course_reviews(
+            pipeline.rubric, pipeline.results, pipeline.document_checks
+        )
+        policy = pipeline.rubric.course_scoring
+        anchored = bool(policy and policy.uses_anchored_scoring)
+        score_points = bool(policy and policy.uses_score_points)
+        if errors and not artifacts.exists("score-consistency-repair.json"):
+            # Persist the attempt before invoking a model so resuming never loops
+            # indefinitely on an inherently ambiguous score.
+            artifacts.write_json(
+                "score-consistency-repair.json", {"attempted": True, "dimensions": sorted(errors)}
+            )
+            dimensions = {d.dimension_id: d for d in pipeline.rubric.dimensions}
+            evidence_index = (
+                EvidenceIndex.build(blocks=pipeline.blocks, evidence=pipeline.evidence)
+                if score_points else None
+            )
+            rechecked: set[str] = set()
+            for result in results:
+                assignment = next(
+                    a
+                    for a in pipeline.plan.assignments
+                    if a.reviewer.reviewer_id == result.reviewer_id
+                )
+                candidates = assignment.dimension_ids if anchored else result.dimension_scores
+                assigned = sorted(set(candidates) & errors.keys())
+                if not assigned:
+                    continue
+                rebuilt = (
+                    course_dimensions_needing_fresh_evidence(result, assigned)
+                    if score_points
+                    else set()
+                )
+                repair_context: dict[str, object] = {
+                    "errors": {d: errors[d] for d in assigned},
+                    "findings": [
+                        f.model_dump(mode="json")
+                        for r in results
+                        for f in r.findings
+                        if r.reviewer_id != result.reviewer_id or f.dimension_id not in rebuilt
+                    ],
+                    "rebuild_evidence": sorted(rebuilt),
+                }
+                if evidence_index is not None:
+                    fixed = fixed_course_scoring_issues(
+                        result, set(assigned) - rebuilt, evidence_index
+                    )
+                    if fixed:
+                        repair_context["fixed_scoring_issues"] = fixed
+                repair_trace = CourseScoreRepairTrace(
+                    assignment.reviewer.reviewer_id,
+                    assigned,
+                    lambda event, payload: self._append_trace(pipeline.run.run_id, event, payload),
+                )
+                repair_trace.started()
+                try:
+                    assert pipeline.document is not None
+                    repaired = await run_reviewer(
+                        run_id=pipeline.run.run_id,
+                        model=self.model,
+                        reviewer=assignment.reviewer,
+                        dimensions=[dimensions[d] for d in assigned],
+                        document=pipeline.document,
+                        blocks=pipeline.blocks,
+                        evidence=pipeline.evidence,
+                        scoring_enabled=True,
+                        max_repairs=0,
+                        require_dimension_scores=True,
+                        course_policy=pipeline.rubric.course_scoring,
+                        document_checks=pipeline.document_checks,
+                        structure_headings=structure_headings,
+                        course_source_ordinals=structure_headings is not None,
+                        score_repair_context=repair_context,
+                        event_sink=repair_trace.agent_event,
+                    )
+                except Exception as error:
+                    repair_trace.failed(error)
+                    if pipeline.audit:
+                        pipeline.audit.warnings.append(
+                            "部分分项评分一致性修复未完成，已转为待复核。"
+                        )
+                    continue
+                if not anchored:
+                    apply_course_repair(result, repaired, rebuilt)
+                    repair_trace.completed(submitted=sorted(repaired.dimension_scores))
+                    continue
+                accepted_dimensions = []
+                for dimension_id in assigned:
+                    results, messages = accept_targeted_course_repair(
+                        pipeline.rubric,
+                        results,
+                        repaired,
+                        pipeline.document_checks,
+                        dimension_id,
+                        preserve_findings=dimension_id not in rebuilt,
+                        rebuild_findings=dimension_id in rebuilt,
+                    )
+                    if not messages:
+                        accepted_dimensions.append(dimension_id)
+                        rechecked.add(dimension_id)
+                        continue
+                    owner = next(r for r in results if r.reviewer_id == result.reviewer_id)
+                    owner.dimension_scores.pop(dimension_id, None)
+                    owner.pending_dimensions[dimension_id] = "、".join(messages)
+                    rejected = repaired.rejected_dimension_scores.get(dimension_id)
+                    if rejected is not None:
+                        owner.rejected_dimension_scores[dimension_id] = rejected
+                repair_trace.completed(
+                    submitted=sorted(repaired.dimension_scores), accepted=accepted_dimensions
+                )
+            results, errors = consolidate_course_reviews(
+                pipeline.rubric, results, pipeline.document_checks, rechecked_dimensions=rechecked
+            )
+        if anchored:
+            withhold_invalid_course_scores(results, errors)
+        for result in results:
+            await self.reviews.save_result(pipeline.run.run_id, result)
+        dimension_titles = {d.dimension_id: d.title for d in pipeline.rubric.dimensions}
+        reasons = [
+            f"{dimension_titles[key]}：{'；'.join(messages)}" for key, messages in errors.items()
+        ]
+        if pipeline.document_checks:
+            reasons.extend(
+                w
+                for w in pipeline.document_checks.warnings
+                if "封面与学生正文边界" in w or "正文范围未可靠" in w
+            )
+        artifacts.write_json(
+            "score-consistency.json", {"errors": errors, "review_reasons": reasons}
+        )
+        return results, reasons
 
     async def _execute_report_stage(self, pipeline: PipelineContext) -> None:
         run = pipeline.run
@@ -733,9 +1060,7 @@ class ReviewOrchestrator:
                     raise ValueError("diagnostic score checkpoint is missing")
                 diagnostic = DiagnosticScore.model_validate(stored_diagnostic)
             hard_rules_path = pipeline.run_dir / "hard-rule-assessments.json"
-            hard_rules = artifacts.load_model_list(
-                "hard-rule-assessments.json", HardRuleAssessment
-            )
+            hard_rules = artifacts.load_model_list("hard-rule-assessments.json", HardRuleAssessment)
             if not hard_rules_path.is_file():
                 stored_hard_rules = await self.reviews.artifacts.get_json(
                     run.run_id, artifact_type="hard_rule_assessments"
@@ -831,13 +1156,17 @@ class ReviewOrchestrator:
         projected_run.completed_stages.append("report")
         target_status = (
             RunStatus.REPORTED_PENDING_HUMAN_REVIEW
-            if evaluation is not None and not evaluation.human_review_summary.complete
+            if (evaluation is not None and not evaluation.human_review_summary.complete)
+            or (
+                pipeline.meta.course_score_summary is not None
+                and pipeline.meta.course_score_summary.review_status == "pending_review"
+            )
             else RunStatus.REPORTED
         )
         projected_run.status = transition(projected_run.status, target_status)
         report_dimension_scores = (
             aggregate_scores(pipeline.rubric, pipeline.results).dimension_scores
-            if pipeline.rubric.scoring_enabled and not pipeline.dual_advisory
+            if pipeline.rubric.scoring_enabled and not pipeline.dual_advisory and pipeline.results
             else None
         )
         if pipeline.course_assessment and report_dimension_scores is not None:
@@ -876,6 +1205,15 @@ class ReviewOrchestrator:
         semaphore = asyncio.Semaphore(self.settings.reviewer_concurrency)
         evidence_lock = asyncio.Lock()
         persistence_lock = asyncio.Lock()
+        is_course = _is_course_assessment(rubric)
+        document_checks = (
+            RunArtifactStore(self.settings.runs_dir / run.run_id).load_optional_model(
+                "document-checks.json", CourseDocumentChecks
+            )
+            if is_course
+            else None
+        )
+        structure_headings = _course_heading_payload(document_checks)
         web_search_tools = (
             WebSearchTools(
                 client=self.web_search_client,
@@ -904,15 +1242,18 @@ class ReviewOrchestrator:
                     scoring_enabled=rubric.scoring_enabled,
                     hard_rules=(
                         rubric.hard_rules
-                        if not _is_course_assessment(rubric)
-                        and _reviews_hard_rules(assignment.reviewer)
+                        if not is_course and _reviews_hard_rules(assignment.reviewer)
                         else []
                     ),
                     discipline_name=discipline_name,
                     discipline_profile=discipline_profile,
                     max_repairs=self.settings.max_output_repairs,
                     web_search_tools=web_search_tools,
-                    require_dimension_scores=_is_course_assessment(rubric),
+                    require_dimension_scores=is_course,
+                    course_policy=rubric.course_scoring,
+                    document_checks=document_checks,
+                    structure_headings=structure_headings,
+                    course_source_ordinals=structure_headings is not None,
                     repair_source=(
                         repair_sources.get(assignment.reviewer.reviewer_id)
                         if repair_sources is not None
@@ -1223,6 +1564,18 @@ def _is_course_assessment(rubric: RubricProfile) -> bool:
     return getattr(rubric, "evaluation_mode", None) == "course_assessment"
 
 
+def _course_metadata_value(metadata: SubmissionMetadata, field: str) -> str:
+    if metadata.field_evidence[field].source is SubmissionMetadataSource.PLACEHOLDER:
+        return ""
+    return str(getattr(metadata, field))
+
+
+def _course_heading_payload(checks: CourseDocumentChecks | None) -> list[dict[str, object]] | None:
+    if checks is None or checks.version != AI_EXTRACTED_CHECKS_VERSION:
+        return None
+    return [heading.model_dump() for heading in checks.heading_groups]
+
+
 def _blind_course_document(
     document: DocumentInfo,
     metadata: SubmissionMetadata,
@@ -1231,7 +1584,7 @@ def _blind_course_document(
 
     return document.model_copy(
         update={
-            "source_path": "course-paper.pdf",
+            "source_path": f"course-paper.{document.source_format.value}",
             # The extracted title stays available to the local report layer.  A
             # generic title here prevents filename-derived identity from leaking
             # when a non-standard filename was used as the metadata fallback.
@@ -1279,15 +1632,21 @@ def _blind_course_blocks(
     identity_pages: set[int] = set()
     for index, block in enumerate(filtered):
         normalized_text = unicodedata.normalize("NFKC", block.text)
-        if identity_label.search(normalized_text) or identity_field_only.fullmatch(
-            normalized_text
-        ):
-            identity_pages.add(block.page)
+        if identity_label.search(normalized_text) or identity_field_only.fullmatch(normalized_text):
+            if block.paragraph_number is None:
+                identity_pages.add(block.page)
         if identity_field_only.fullmatch(normalized_text):
             drop_indexes.add(index)
             if index + 1 < len(filtered):
                 value_block = filtered[index + 1]
-                if value_block.page == block.page and len(value_block.text) <= 300:
+                if (
+                    value_block.page == block.page
+                    and len(value_block.text) <= 300
+                    and (
+                        block.paragraph_number is None
+                        or value_block.paragraph_number == block.paragraph_number + 1
+                    )
+                ):
                     # PDF cover forms often extract the label and its value as
                     # adjacent blocks.  When the label is explicit, fail closed
                     # and remove the short neighbouring value even on a late
@@ -1306,17 +1665,15 @@ def _blind_course_blocks(
         ]
         # Drop mixed cover blocks too.  The title is already available in the
         # local metadata artifact and is not needed as reviewer identity context.
-        if identity_label.search(text) or (
-            block.page in identity_pages and len(text) <= 500
-        ):
+        if identity_label.search(text) or (block.page in identity_pages and len(text) <= 500):
             continue
-        section_path = [
-            part for part in normalized_section_path if not identity_label.search(part)
-        ]
+        section_path = [part for part in normalized_section_path if not identity_label.search(part)]
         for value in identity_values:
             text = text.replace(value, "[已隐藏身份信息]")
             section_path = [part.replace(value, "[已隐藏身份信息]") for part in section_path]
-        blinded.append(block.model_copy(update={"text": text, "section_path": section_path}))
+        blinded.append(
+            block.model_copy(update={"text": text, "section_path": section_path, "raw_text": None})
+        )
     return blinded
 
 

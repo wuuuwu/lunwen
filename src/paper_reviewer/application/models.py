@@ -55,6 +55,7 @@ class BatchMetadataRecheckItem(BaseModel):
     base_metadata_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     suggestions: list[MetadataFieldSuggestion]
     unresolved_fields: list[MetadataFieldName] = Field(default_factory=list)
+    word_paragraphs: dict[str, int] | None = None
 
 
 class BatchMetadataRecheckPreview(BaseModel):
@@ -208,6 +209,7 @@ class ReportView(BaseModel):
     provider_display_name: str | None = None
     provider_protocol: ModelApiProtocol | None = None
     document: DocumentInfo | None = None
+    word_paragraphs: dict[str, int] | None = None
     rubric: RubricProfile
     review: MetaReview
     audit: AuditReport

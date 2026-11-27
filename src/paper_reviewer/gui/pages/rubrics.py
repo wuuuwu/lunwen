@@ -206,6 +206,16 @@ class RubricsPage(QWidget):
         self.package_combo.clear()
         self.package_combo.addItem("选择已保存评价方案", None)
         selected = 0
+        for name, label in (
+            ("course_paper_v1.yaml", "内置 · 通用课程论文（实验版）"),
+            ("ai_intro_course_v1.yaml", "内置 · 人工智能导论课程作业（实验版）"),
+        ):
+            built_in = _optional_bundled_config(name)
+            if built_in is not None:
+                path = str(built_in.resolve())
+                self.package_combo.addItem(label, path)
+                if path == current:
+                    selected = self.package_combo.count() - 1
         for package in packages:
             created = package.manifest.created_at.astimezone().strftime("%Y-%m-%d %H:%M")
             label = f"{package.manifest.title} · {package.manifest.version} · {created}"
@@ -214,7 +224,7 @@ class RubricsPage(QWidget):
             if path == current:
                 selected = self.package_combo.count() - 1
         self.package_combo.setCurrentIndex(selected)
-        self.package_combo.setEnabled(bool(packages))
+        self.package_combo.setEnabled(self.package_combo.count() > 1)
         self.package_combo.blockSignals(False)
 
     def _package_selected(self, index: int) -> None:

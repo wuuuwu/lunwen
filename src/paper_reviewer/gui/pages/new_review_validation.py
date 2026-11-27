@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from paper_reviewer.application.models import ReviewRequest
+from paper_reviewer.domain.document import PAPER_SUFFIXES
 from paper_reviewer.gui.models import ProviderDisplay
 
 YAML_SUFFIXES = frozenset({".yaml", ".yml"})
@@ -34,10 +35,10 @@ def validate_discipline_profile(path: Path | None) -> str | None:
     return None
 
 
-def is_valid_pdf(path: Path | None) -> bool:
-    """Return whether *path* points to an existing PDF file."""
+def is_valid_paper(path: Path | None) -> bool:
+    """Return whether *path* points to an existing supported paper file."""
 
-    return bool(path and path.is_file() and path.suffix.lower() == ".pdf")
+    return bool(path and path.is_file() and path.suffix.casefold() in PAPER_SUFFIXES)
 
 
 def paper_info_text(path: Path | None) -> str:
@@ -45,7 +46,7 @@ def paper_info_text(path: Path | None) -> str:
 
     if path is None:
         return "尚未选择文件"
-    if not is_valid_pdf(path):
+    if not is_valid_paper(path):
         return "文件不可用"
     try:
         size_mb = path.stat().st_size / 1024 / 1024
@@ -122,7 +123,7 @@ def evaluate_start_state(
 
     configuration_ready = bool(
         discipline_name.strip()
-        and is_valid_pdf(paper)
+        and is_valid_paper(paper)
         and rubric_valid
         and discipline_profile_valid
         and model_name.strip()

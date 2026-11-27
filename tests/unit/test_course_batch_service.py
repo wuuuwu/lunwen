@@ -9,9 +9,11 @@ from typing import Any
 
 import pymupdf
 import pytest
+from docx import Document
 from openpyxl import load_workbook
 
 import paper_reviewer.application.service as service_module
+from paper_reviewer.adapters.documents.paper_parser import PaperParser
 from paper_reviewer.application.artifacts import RunArtifactStore
 from paper_reviewer.application.batch_output import (
     BATCH_SUMMARY_FILENAME,
@@ -44,6 +46,7 @@ from paper_reviewer.domain.batch import (
     BatchReviewRequest,
     BatchStatus,
 )
+from paper_reviewer.domain.document import DocumentFormat
 from paper_reviewer.domain.provider import (
     ModelApiProtocol,
     ProviderSnapshot,
@@ -1898,3 +1901,37 @@ async def test_batch_metadata_recheck_preview_is_local_read_only_and_apply_is_pe
         SubmissionMetadataSource.HUMAN_CORRECTION
     )
     assert submission_metadata_sha256(current) == recheck_item.base_metadata_sha256
+
+
+@pytest.mark.asyncio
+async def test_mixed_batch_continues_after_a_damaged_word_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = MemoryBatchStore()
+    service = _service(tmp_path, store)
+    request = _request(tmp_path)
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((72, 72), "A searchable paper about research methods and evidence.")
+        document.save(request.source_dir / "1.pdf")
+    (request.source_dir / "2.docx").write_bytes(b"corrupt Word file")
+    word = Document()
+    word.add_paragraph("讨论课堂数据与研究方法。")
+    word.save(request.source_dir / "3.DOC")
+
+    record = await service.create_batch(request)
+    formats: list[DocumentFormat] = []
+
+    async def parse_item(_record: BatchRecord, item: BatchItem, **_kwargs: Any) -> None:
+        formats.append(PaperParser().parse(item.source.path).info.source_format)
+        item.status = BatchItemStatus.COMPLETED
+
+    monkeypatch.setattr(service, "_run_batch_item", parse_item)
+    result = await service.run_batch(record.batch_id)
+
+    assert formats == [DocumentFormat.PDF, DocumentFormat.DOCX]
+    assert [item.status for item in result.items] == [
+        BatchItemStatus.COMPLETED, BatchItemStatus.FAILED, BatchItemStatus.COMPLETED,
+    ]
+    assert "Word 文件已损坏" in (result.items[1].error or "")
+    assert result.status is BatchStatus.COMPLETED_WITH_ERRORS

@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from paper_reviewer.reporting.presentation import ReportPresentation
+from paper_reviewer.reporting.presentation import ReportPresentation, paper_evidence_location
 
 
 def _status_value(value: Any) -> str:
@@ -142,7 +142,9 @@ def _pending_items(value: Any) -> list[Any]:
     return result
 
 
-def _evidence_lines(value: Any, *, external: bool = False) -> list[str]:
+def _evidence_lines(
+    value: Any, *, external: bool = False, presentation: ReportPresentation | None = None
+) -> list[str]:
     if value is None:
         return []
     if isinstance(value, (str, bytes)):
@@ -161,7 +163,12 @@ def _evidence_lines(value: Any, *, external: bool = False) -> list[str]:
             location = "；".join(
                 x
                 for x in (
-                    f"第 {page} 页" if page is not None else "",
+                    paper_evidence_location(
+                        block,
+                        page,
+                        presentation.word_paragraphs if presentation is not None else None,
+                        fallback="",
+                    ),
                     f"块 {block}" if block else "",
                 )
                 if x
@@ -191,7 +198,10 @@ def _format_hard_detail(
         "rationale",
         default="未提供",
     )
-    paper = _evidence_lines(_first(rule, "paper_evidence", "evidence", "paper_refs", "references"))
+    paper = _evidence_lines(
+        _first(rule, "paper_evidence", "evidence", "paper_refs", "references"),
+        presentation=presentation,
+    )
     external = _evidence_lines(
         _first(rule, "external_evidence", "external_refs", "sources"), external=True
     )
@@ -386,7 +396,9 @@ def _format_opinion(
         else _display_value(raw_verdict)
     )
     raw_summary = _first(opinion, "summary", "explanation", "rationale", default="")
-    evidence = "; ".join(_evidence_lines(_first(opinion, "paper_evidence", "evidence")))
+    evidence = "; ".join(
+        _evidence_lines(_first(opinion, "paper_evidence", "evidence"), presentation=presentation)
+    )
     phase = {"initial": "初评", "supplemental": "复评"}.get(phase, phase)
     finding_ids = _first(opinion, "finding_ids") or []
     aliases = {str(item): "对应问题" for item in finding_ids}

@@ -3,7 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtWidgets import QApplication
+import pytest
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtWidgets import QApplication, QFileDialog
 
 from paper_reviewer.application.app_state import GuiPreferences
 from paper_reviewer.application.models import RubricValidationResult
@@ -257,3 +260,45 @@ def test_provider_selector_is_protocol_aware_and_uses_provider_specific_models(
     assert page.model.currentText() == "校内-论文模型"
     assert "localhost" in page.provider.toolTip() or "localhost" in page.provider_info.toolTip()
     assert "aaaaaaaa" not in page.provider_info.text()
+
+
+@pytest.mark.parametrize("suffix", [".DOC", ".DOCX"])
+def test_new_review_selects_and_accepts_word_drop(
+    qapp: QApplication, qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    service = StubReviewService()
+    service.credentials.available = True
+    page = NewReviewPage(
+        service,  # type: ignore[arg-type]
+        GuiPreferences(),
+        FluentIconService(FluentThemeManager(qapp)),
+    )
+    qtbot.addWidget(page)  # type: ignore[attr-defined]
+    page.discipline_name.setText("计算机科学与技术")
+    page.cloud_processing_authorized.setChecked(True)
+    page.non_classified_confirmation.setChecked(True)
+    paper = tmp_path / f"中文论文{suffix}"
+    paper.touch()
+
+    def file_dialog(*args: object) -> tuple[str, str]:
+        assert "*.doc *.docx" in str(args[3])
+        return str(paper), ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", file_dialog)
+    page.paper_picker.button.click()
+    assert page.paper_picker.path() == paper
+    assert page.start_button.isEnabled()
+    page.paper_picker.edit.clear()
+
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(paper))])
+    action = Qt.DropAction.CopyAction
+    button = Qt.MouseButton.LeftButton
+    modifier = Qt.KeyboardModifier.NoModifier
+    drag = QDragEnterEvent(QPoint(), action, mime, button, modifier)
+    drop = QDropEvent(QPointF(), action, mime, button, modifier)
+    page.paper_picker.edit.dragEnterEvent(drag)
+    page.paper_picker.edit.dropEvent(drop)
+    assert drag.isAccepted() and drop.isAccepted()
+    assert page.paper_picker.path() == paper
+    assert page.start_button.isEnabled()

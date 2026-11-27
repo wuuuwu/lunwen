@@ -101,7 +101,7 @@ from paper_reviewer.domain.batch import (
     BatchReviewRequest,
     BatchStatus,
 )
-from paper_reviewer.domain.document import DocumentInfo
+from paper_reviewer.domain.document import DocumentFormat, DocumentInfo
 from paper_reviewer.domain.evidence import EvidenceItem
 from paper_reviewer.domain.provider import (
     CustomProviderProfile,
@@ -130,7 +130,10 @@ from paper_reviewer.domain.rubric_generation import (
 from paper_reviewer.domain.run import RunRecord, RunStatus
 from paper_reviewer.domain.submission import SubmissionMetadata
 from paper_reviewer.ports.model import Message, ModelRequest, ToolSpec
-from paper_reviewer.reporting.presentation import load_presentation_profile
+from paper_reviewer.reporting.presentation import (
+    ReportPresentationProfile,
+    load_presentation_profile,
+)
 from paper_reviewer.reporting.renderer import render_markdown, write_report_bundle
 from paper_reviewer.validation.audits import AuditReport, audit_evaluation_report
 from paper_reviewer.validation.panel import (
@@ -161,10 +164,8 @@ class _BatchReportOutputError(OSError):
 
 # Keep these names as stable patch/injection points while delaying optional,
 # heavyweight dependencies until the operation that actually needs them.
-def PyMuPDFParser() -> Any:
-    from paper_reviewer.adapters.documents.pymupdf_parser import (
-        PyMuPDFParser as parser_type,
-    )
+def PaperParser() -> Any:
+    from paper_reviewer.adapters.documents.paper_parser import PaperParser as parser_type
 
     return parser_type()
 
@@ -853,7 +854,7 @@ class ReviewApplicationService:
                 raise
             except BatchSourceChangedError:
                 item.status = BatchItemStatus.SOURCE_CHANGED
-                item.error = "源 PDF 在批次创建后发生变化，请重新创建批次。"
+                item.error = "源论文文件在批次创建后发生变化，请重新创建批次。"
             except Exception as error:
                 classified = classify_batch_error(
                     error,
@@ -1132,6 +1133,7 @@ class ReviewApplicationService:
         item.metadata = metadata
         item.dimension_scores = dict(report.dimension_scores)
         item.total_score = report.review.total_score
+        item.course_score_summary = getattr(report.review, "course_score_summary", None)
         item.grade = _course_grade(record.rubric_snapshot, item.total_score)
         item.conclusion = _course_conclusion(record.rubric_snapshot, item.total_score)
         for warning in metadata.warnings:
@@ -1210,7 +1212,7 @@ class ReviewApplicationService:
                 except _MetadataRecheckUnavailable as error:
                     skipped[item.item_id] = error.public_message
                 except Exception:
-                    skipped[item.item_id] = "本地重检失败；源 PDF 或任务快照无法读取。"
+                    skipped[item.item_id] = "本地重检失败；源论文文件或任务快照无法读取。"
                 else:
                     items.append(prepared.preview)
             return BatchMetadataRecheckPreview(
@@ -1255,7 +1257,7 @@ class ReviewApplicationService:
                     failed[item_id] = error.public_message
                     continue
                 except Exception:
-                    failed[item_id] = "本地重检失败；源 PDF 或任务快照无法读取。"
+                    failed[item_id] = "本地重检失败；源论文文件或任务快照无法读取。"
                     continue
                 if decision.base_metadata_sha256 != prepared.preview.base_metadata_sha256:
                     failed[item_id] = "元数据已变化，请重新预检后再应用。"
@@ -1762,6 +1764,7 @@ class ReviewApplicationService:
             provider_display_name=detail.provider_display_name,
             provider_protocol=detail.provider_protocol,
             document=document,
+            word_paragraphs=artifacts.word_paragraphs(),
             rubric=rubric,
             review=review,
             audit=audit,
@@ -1858,6 +1861,7 @@ class ReviewApplicationService:
                 if isinstance(raw_dimension_scores, dict)
                 else None
             )
+            presentation_profile = load_presentation_profile(run_dir)
             markdown_bytes = render_markdown(
                 rubric,
                 selected_report,
@@ -1865,9 +1869,15 @@ class ReviewApplicationService:
                 provider_snapshot=load_provider_snapshot(run_dir),
                 provider_ref=run.provider,
                 model=run.model,
-                presentation_profile=load_presentation_profile(run_dir),
+                presentation_profile=presentation_profile,
                 submission_metadata=metadata,
                 dimension_scores=dimension_scores,
+                word_paragraphs=artifacts.word_paragraphs(),
+                pdf_pages=(
+                    artifacts.pdf_pages()
+                    if presentation_profile is ReportPresentationProfile.COURSE_ZH_CN_V1
+                    else None
+                ),
             ).encode("utf-8")
         else:
             markdown_bytes = source.read_bytes()
@@ -1923,7 +1933,7 @@ class ReviewApplicationService:
         return ReviewOrchestrator(
             settings=self.settings,
             model=model,
-            parser=PyMuPDFParser(),
+            parser=PaperParser(),
             run_repository=RunRepository(sessions),
             document_repository=DocumentRepository(sessions),
             evidence_repository=EvidenceRepository(sessions),
@@ -2283,12 +2293,12 @@ def _prepare_batch_metadata_recheck_item(
 
     try:
         validate_source_snapshot(item.source)
-        parsed = PyMuPDFParser().parse(item.source.path)
+        parsed = PaperParser().parse(item.source.path)
         validate_source_snapshot(item.source)
     except (OSError, UnicodeError, ValueError):
-        raise _MetadataRecheckUnavailable("源 PDF 已变化、缺失或无法进行本地重检。") from None
+        raise _MetadataRecheckUnavailable("源论文文件已变化、缺失或无法进行本地重检。") from None
     if parsed.info.sha256 != item.source.sha256:
-        raise _MetadataRecheckUnavailable("源 PDF 哈希与批次快照不一致。")
+        raise _MetadataRecheckUnavailable("源论文文件哈希与批次快照不一致。")
 
     candidate = suggest_submission_metadata_locally(
         document=parsed.info,
@@ -2296,6 +2306,14 @@ def _prepare_batch_metadata_recheck_item(
         current=item.metadata,
     )
     suggestions, unresolved = build_metadata_suggestions(item.metadata, candidate)
+    word_paragraphs = None
+    if parsed.info.source_format is not DocumentFormat.PDF:
+        suggested_blocks = {suggestion.evidence.block_id for suggestion in suggestions}
+        word_paragraphs = {
+            block.block_id: block.paragraph_number
+            for block in parsed.blocks
+            if block.block_id in suggested_blocks and block.paragraph_number is not None
+        }
     return _PreparedMetadataRecheck(
         preview=BatchMetadataRecheckItem(
             item_id=item.item_id,
@@ -2303,6 +2321,7 @@ def _prepare_batch_metadata_recheck_item(
             base_metadata_sha256=current_hash,
             suggestions=suggestions,
             unresolved_fields=unresolved,
+            word_paragraphs=word_paragraphs,
         ),
         current=item.metadata.model_copy(deep=True),
         candidate=candidate,
@@ -2472,6 +2491,7 @@ def _stage_metadata_update_files(
             shutil.copyfile(provider_source, build_dir / "provider.json")
 
         RunArtifactStore(build_dir).write_model("submission-metadata.json", metadata)
+        source_artifacts = RunArtifactStore(run_dir)
         write_report_bundle(
             run_dir=build_dir,
             run=run,
@@ -2482,6 +2502,8 @@ def _stage_metadata_update_files(
             presentation_profile=presentation_profile,
             submission_metadata=metadata,
             dimension_scores=dimension_scores,
+            word_paragraphs=source_artifacts.word_paragraphs(),
+            pdf_pages=source_artifacts.pdf_pages(),
         )
 
         artifact_names = (
@@ -2665,21 +2687,9 @@ def _batch_item_completion_message(item: BatchItem) -> str:
 
 
 def _course_grade(rubric: RubricProfile, total_score: float | None) -> str | None:
-    if total_score is None:
-        return None
-    if rubric.dimensions:
-        for anchor in rubric.dimensions[0].anchors:
-            if anchor.minimum <= total_score <= anchor.maximum:
-                return anchor.label
-    if total_score >= 90:
-        return "优秀"
-    if total_score >= 75:
-        return "良好"
-    if total_score >= 60:
-        return "达到基本要求"
-    if total_score >= 40:
-        return "完成不足"
-    return "核心任务明显缺失"
+    from paper_reviewer.application.course_scoring import course_grade
+
+    return course_grade(rubric, total_score)
 
 
 def _course_conclusion(rubric: RubricProfile, total_score: float | None) -> str | None:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import unicodedata
 from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
@@ -24,6 +23,7 @@ from yaml import YAMLError
 
 from paper_reviewer.application.app_state import GuiPreferences
 from paper_reviewer.application.batch_output import batch_output_conflict_message
+from paper_reviewer.application.batch_store import list_batch_source_paths
 from paper_reviewer.application.models import RubricValidationResult
 from paper_reviewer.application.service import ReviewApplicationService
 from paper_reviewer.config import load_review_profile
@@ -90,7 +90,7 @@ class CourseBatchNewPage(QWidget):
         layout.addWidget(
             PageHeader(
                 "新建课程论文批次",
-                "选择一个文件夹，按课程评价标准顺序评测其中的 PDF 论文。",
+                "选择一个文件夹，按课程评价标准顺序评测其中的 PDF 和 Word 论文。",
             )
         )
 
@@ -106,7 +106,7 @@ class CourseBatchNewPage(QWidget):
 
         self.source_picker = PathPicker(
             suffix="",
-            placeholder="拖放或选择包含课程论文 PDF 的文件夹",
+            placeholder="拖放或选择包含 PDF 或 Word 论文的文件夹",
             button_text="选择文件夹…",
         )
         self.source_picker.setObjectName("batchSourceDirectoryPicker")
@@ -209,7 +209,7 @@ class CourseBatchNewPage(QWidget):
         self.preview_table.setObjectName("batchSourcePreviewTable")
         self.preview_table.setAccessibleName("批次论文扫描预览")
         self.preview_table.setAccessibleDescription(
-            "显示所选文件夹顶层、将加入批次的 PDF 文件"
+            "显示所选文件夹顶层、将加入批次的 PDF 和 Word 文件"
         )
         self.preview_table.setModel(self.preview_model)
         self.preview_table.setAlternatingRowColors(True)
@@ -317,7 +317,7 @@ class CourseBatchNewPage(QWidget):
 
     def _source_changed(self, _text: str = "") -> None:
         source = self.source_picker.path()
-        self._source_paths = _scan_top_level_pdfs(source)
+        self._source_paths = _scan_top_level_papers(source)
         self.preview_model.set_paths(self._source_paths)
         error = _source_error(source, len(self._source_paths))
         self.source_picker.set_invalid(error)
@@ -326,7 +326,7 @@ class CourseBatchNewPage(QWidget):
             self.scan_summary.setAccessibleDescription(error)
         else:
             count = len(self._source_paths)
-            self.scan_summary.setText(f"已发现 {count} 篇顶层 PDF，将按文件名顺序评测。")
+            self.scan_summary.setText(f"已发现 {count} 篇顶层论文，将按文件名顺序评测。")
             self.scan_summary.setAccessibleDescription(
                 f"扫描成功，共 {count} 篇课程论文，不包含子目录。"
             )
@@ -688,26 +688,13 @@ def _course_config_path(name: str, project_relative: str) -> Path:
         return Path(__file__).resolve().parents[4] / project_relative
 
 
-def _scan_top_level_pdfs(source: Path | None) -> list[Path]:
-    if source is None or not source.is_dir():
+def _scan_top_level_papers(source: Path | None) -> list[Path]:
+    if source is None:
         return []
     try:
-        paths = [
-            path
-            for path in source.iterdir()
-            if not path.is_symlink()
-            and path.is_file()
-            and path.suffix.casefold() == ".pdf"
-        ]
-    except OSError:
+        return list_batch_source_paths(source)
+    except (OSError, ValueError):
         return []
-    return sorted(
-        paths,
-        key=lambda path: (
-            unicodedata.normalize("NFKC", path.name).casefold(),
-            path.name,
-        ),
-    )
 
 
 def _source_error(source: Path | None, count: int) -> str | None:
@@ -716,9 +703,9 @@ def _source_error(source: Path | None, count: int) -> str | None:
     if not source.is_dir():
         return "论文文件夹不存在或不可用"
     if count == 0:
-        return "所选文件夹顶层没有 PDF 文件"
+        return "所选文件夹顶层没有 PDF 或 Word 文件"
     if count > 100:
-        return f"检测到 {count} 篇 PDF；单批最多支持 100 篇"
+        return f"检测到 {count} 篇论文，单批最多支持 100 篇"
     return None
 
 

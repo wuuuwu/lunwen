@@ -12,6 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from paper_reviewer.application.artifacts import RunArtifactStore
 from paper_reviewer.domain.evidence import EvidenceItem
 from paper_reviewer.domain.provider import ProviderSnapshot
 from paper_reviewer.domain.review import Severity
@@ -26,6 +27,7 @@ from paper_reviewer.reporting.presentation import (
     ReportPresentationMetadata,
     ReportPresentationProfile,
     load_presentation_profile,
+    paper_evidence_location,
 )
 from paper_reviewer.validation.audits import AuditReport
 
@@ -68,6 +70,8 @@ def write_report_bundle(
     presentation_profile: ReportPresentationProfile | None = None,
     submission_metadata: SubmissionMetadata | None = None,
     dimension_scores: Mapping[str, float] | None = None,
+    word_paragraphs: Mapping[str, int] | None = None,
+    pdf_pages: Mapping[str, int] | None = None,
 ) -> list[Path]:
     """Write JSON, Markdown, evidence and run summary artifacts."""
     selected = evaluation_report or report or review
@@ -101,6 +105,15 @@ def write_report_bundle(
         submission_metadata = _load_submission_metadata(run_dir)
     _write_text_atomic(report_json, _json_text(selected))
     provider_snapshot = _load_provider_snapshot(run_dir)
+    artifacts = RunArtifactStore(run_dir)
+    if word_paragraphs is None:
+        word_paragraphs = artifacts.word_paragraphs()
+    if (
+        pdf_pages is None
+        and word_paragraphs is None
+        and selected_profile is ReportPresentationProfile.COURSE_ZH_CN_V1
+    ):
+        pdf_pages = artifacts.pdf_pages()
     _write_text_atomic(
         report_markdown,
         render_markdown(
@@ -113,6 +126,8 @@ def write_report_bundle(
             presentation_profile=selected_profile,
             submission_metadata=submission_metadata,
             dimension_scores=dimension_scores,
+            word_paragraphs=word_paragraphs,
+            pdf_pages=pdf_pages,
         ),
     )
     _write_text_atomic(
@@ -166,6 +181,8 @@ def render_markdown(
     presentation_profile: ReportPresentationProfile = ReportPresentationProfile.LEGACY,
     submission_metadata: SubmissionMetadata | None = None,
     dimension_scores: Mapping[str, float] | None = None,
+    word_paragraphs: Mapping[str, int] | None = None,
+    pdf_pages: Mapping[str, int] | None = None,
 ) -> str:
     """Render a legacy MetaReview or the new EvaluationReport.
 
@@ -184,6 +201,8 @@ def render_markdown(
         presentation_profile=presentation_profile,
         submission_metadata=submission_metadata,
         dimension_scores=dimension_scores,
+        word_paragraphs=word_paragraphs,
+        pdf_pages=pdf_pages,
     )
     return render_document(document)
 
@@ -220,6 +239,10 @@ def _render_evaluation_document(document: ReportDocument) -> str:
 
 def _render_course_document(document: ReportDocument) -> str:
     report = document.report
+    if _field(report, "course_score_summary", default=None) is not None:
+        from paper_reviewer.reporting.course_report import render_course_report
+
+        return render_course_report(document)
     metadata = document.submission_metadata
     presentation = document.presentation
     scores = document.dimension_scores
@@ -448,6 +471,7 @@ def _append_course_findings(
             "论文证据",
             _field(finding, "paper_evidence", "evidence", default=[]),
             external=False,
+            word_paragraphs=presentation.word_paragraphs,
         )
         _append_course_evidence(
             lines,
@@ -466,6 +490,7 @@ def _append_course_evidence(
     evidence: Any,
     *,
     external: bool,
+    word_paragraphs: Mapping[str, int] | None = None,
 ) -> None:
     items = _items(evidence)
     if not items:
@@ -478,7 +503,9 @@ def _append_course_evidence(
             source = _field(item, "title", "doi", "url", default="外部来源")
             description = _single_line(source) or "外部来源"
         else:
-            description = f"第 {_text(page)} 页" if page is not None else "论文原文"
+            description = paper_evidence_location(
+                _field(item, "block_id", default=None), page, word_paragraphs
+            )
         if quote:
             description += f"：“{quote}”"
         lines.append(f"  - {description}")
@@ -769,7 +796,8 @@ def _append_hard_rules(
         status = _field(item, "status", "assessment", "ai_status", "outcome", default="—")
         judgement = _field(item, "ai_judgement", "judgement", "finding", "rationale", default="—")
         evidence = _format_evidence(
-            _field(item, "paper_evidence", "evidence", "evidence_refs", default=[])
+            _field(item, "paper_evidence", "evidence", "evidence_refs", default=[]),
+            presentation.word_paragraphs,
         )
         rule_label = presentation.rule(rule_id) if presentation.localized else _text(rule_id)
         rendered_judgement = presentation.narrative(judgement)
@@ -857,7 +885,8 @@ def _append_expert_panel(
             )
             aliases = {_text(item): "对应问题" for item in finding_ids if _text(item)}
             evidence = _format_evidence(
-                _field(opinion, "evidence", "paper_evidence", "finding_ids", default=[])
+                _field(opinion, "evidence", "paper_evidence", "finding_ids", default=[]),
+                presentation.word_paragraphs,
             )
             expert_label = presentation.expert_label(round_value, index, expert)
             verdict_label = presentation.expert_verdict(verdict)
@@ -952,7 +981,7 @@ def _append_findings(
         refs = _field(finding, "paper_evidence", "evidence", default=[])
         if refs:
             prefix = "论文证据" if presentation.localized else "Paper evidence"
-            lines.append(f"- {prefix}: {_format_evidence(refs)}")
+            lines.append(f"- {prefix}: {_format_evidence(refs, presentation.word_paragraphs)}")
         external = _field(finding, "external_evidence", default=[])
         if external:
             prefix = "外部证据" if presentation.localized else "External evidence"
@@ -1019,7 +1048,9 @@ def _format_human_decision(
     return result
 
 
-def _format_evidence(evidence: Any) -> str:
+def _format_evidence(
+    evidence: Any, word_paragraphs: Mapping[str, int] | None = None
+) -> str:
     if evidence is None:
         return "—"
     items = _items(evidence)
@@ -1031,8 +1062,14 @@ def _format_evidence(evidence: Any) -> str:
         block = _field(item, "block_id", default=None)
         evidence_id = _field(item, "evidence_id", "finding_id", default=None)
         label = _text(evidence_id or block or "证据")
-        if page is not None:
-            label += f"（第 {_text(page)} 页）"
+        if block is not None or page is not None:
+            location = paper_evidence_location(block, page, word_paragraphs, fallback="")
+            if location:
+                label += f"（{location}）"
+            if word_paragraphs is not None:
+                quote = _single_line(_field(item, "quote", default=""))
+                if quote:
+                    label += "：“" + quote.replace("|", "\\|") + "”"
         rendered.append(label)
     return ", ".join(rendered)
 

@@ -5,7 +5,16 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from paper_reviewer.domain.document import DocumentFormat, DocumentInfo
+
+
+class SourceTextEntry(BaseModel):
+    block_id: str
+    raw_text: str
+    paragraph_number: int | None = Field(default=None, ge=1)
+    page: int | None = Field(default=None, ge=1)
 
 
 class RunArtifactStore:
@@ -53,6 +62,28 @@ class RunArtifactStore:
         if not isinstance(payload, list):
             raise ValueError(invalid_message or f"invalid run artifact: {name}")
         return [model_type.model_validate(item) for item in payload]
+
+    def word_paragraphs(self) -> dict[str, int] | None:
+        """Return Word source locations, or None for PDF and older runs."""
+        document = self.load_optional_model("document.json", DocumentInfo)
+        if document is None or document.source_format is DocumentFormat.PDF:
+            return None
+        return {
+            entry.block_id: entry.paragraph_number
+            for entry in self.load_model_list("source-text-map.json", SourceTextEntry)
+            if entry.paragraph_number is not None
+        }
+
+    def pdf_pages(self) -> dict[str, int] | None:
+        """Return PDF source pages when recorded in the parsed source map."""
+        document = self.load_optional_model("document.json", DocumentInfo)
+        if document is None or document.source_format is not DocumentFormat.PDF:
+            return None
+        return {
+            entry.block_id: entry.page
+            for entry in self.load_model_list("source-text-map.json", SourceTextEntry)
+            if entry.page is not None
+        }
 
     def write_json(self, name: str, payload: object) -> None:
         self._write_text_atomic(

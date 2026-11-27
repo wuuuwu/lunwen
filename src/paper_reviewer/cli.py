@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from rich.console import Console
 from rich.table import Table
 
-from paper_reviewer.adapters.documents.pymupdf_parser import PyMuPDFParser
+from paper_reviewer.adapters.documents.paper_parser import PaperParser
 from paper_reviewer.adapters.persistence.database import (
     create_engine,
     create_session_factory,
@@ -98,7 +98,10 @@ def validate_profile(path: Path) -> None:
 
 @app.command("run")
 def run_review(
-    paper: Annotated[Path, typer.Argument(exists=True, readable=True, dir_okay=False)],
+    paper: Annotated[
+        Path,
+        typer.Argument(exists=True, readable=True, dir_okay=False, help="PDF, DOC or DOCX paper"),
+    ],
     provider: Annotated[str, typer.Option(help="openai or deepseek")],
     model: Annotated[str, typer.Option(help="Provider model name")],
     rubric: Annotated[Path, typer.Option(exists=True, readable=True)] = DEFAULT_RUBRIC,
@@ -273,7 +276,7 @@ def _validate_cli_safety(
     non_classified: bool,
     contains_classified_material: bool,
 ) -> None:
-    """Reject unsafe cloud runs before a PDF or API request is opened."""
+    """Reject unsafe cloud runs before a paper or API request is opened."""
     if not discipline_name or not discipline_name.strip():
         raise typer.BadParameter("必须提供 --discipline-name 专业名称。")
     if not cloud_processing_authorized:
@@ -384,7 +387,7 @@ def _orchestrator(
     return ReviewOrchestrator(
         settings=settings,
         model=model,
-        parser=PyMuPDFParser(),
+        parser=PaperParser(),
         run_repository=RunRepository(sessions),
         document_repository=DocumentRepository(sessions),
         evidence_repository=EvidenceRepository(sessions),

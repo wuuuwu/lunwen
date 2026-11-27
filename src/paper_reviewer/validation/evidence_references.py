@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from paper_reviewer.domain.document import DocumentBlock
+from paper_reviewer.domain.document import DocumentBlock, normalize_text
 from paper_reviewer.domain.evidence import EvidenceItem, EvidenceKind, EvidenceRef
 
 
@@ -59,7 +59,7 @@ def evidence_reference_errors(
                 f"{owner}: paper evidence page {reference.page} does not match "
                 f"block page {block.page}"
             )
-        if reference.quote and reference.quote not in block.text:
+        if reference.quote and normalize_text(reference.quote) not in normalize_text(block.text):
             errors.append(f"{owner}: paper evidence quote does not match its block")
     for reference in external_evidence:
         if reference.kind is not EvidenceKind.EXTERNAL:

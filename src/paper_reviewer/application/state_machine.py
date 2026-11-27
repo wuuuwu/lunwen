@@ -17,6 +17,7 @@ ALLOWED_TRANSITIONS: dict[RunStatus, set[RunStatus]] = {
     },
     RunStatus.INGESTED: {
         RunStatus.BUILDING_EVIDENCE,
+        RunStatus.VALIDATING,
         RunStatus.RETRYABLE_FAILURE,
         RunStatus.CANCELLED,
     },
